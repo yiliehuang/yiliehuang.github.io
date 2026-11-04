@@ -2,6 +2,7 @@
 collection: publications
 category: preprints
 permalink: publication/preprints
+published: false # Temporarily hidden after JMLR acceptance; retain for future reuse.
 ---
 <ul>
   <li><strong>Huang, Y.</strong>, Tang, W., &amp; Zhou, X. (2026).
