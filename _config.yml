@@ -93,6 +93,8 @@ talks_category:
 service_category:
   referee:
     title: "Referee"
+  conferenceorganization:
+    title: "Conference Organization"
   sessionchair:
     title: "Session Chair"
 
