@@ -29,6 +29,10 @@ permalink: publication/publications
 </ul>
 <h3>Conference Papers</h3>
 <ul>
+  <li id="caps-ts-aaai-2027"><strong>Huang, Y.</strong> (2027).
+      CAPS-TS: Calibrated Amortized Proper-Score Guidance for Time-Series Completion with Frozen Diffusion Models.
+      Accepted at the <em>41st AAAI Conference on Artificial Intelligence (AAAI 2027)</em>.
+  </li>
   <li id="tapes-icaif-2026"><strong>Huang, Y.</strong> (2026).
       <a href="/files/TAPES_ICAIF_2026.pdf">TAPES: Terminal Adjoint-Propagated Error Scheduling for Financial Diffusion Samplers</a>
       (<a href="https://dl.acm.org/doi/10.1145/3858063.3858762">ACM Digital Library</a>).
