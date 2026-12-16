@@ -1,0 +1,29 @@
+{
+  "ownerEmail": "yilie.huang@polyu.edu.hk",
+  "ownerAuthId": "f6068792-f16a-4b01-9fe4-ddbb5990f4b6",
+  "people": [
+    {
+      "name": "Yilie Huang", "category": "collaborator", "tier": "research",
+      "thread": "315d19cc-9c91-46e2-bde8-4dc73920acc0", "title": "My first project meeting",
+      "turns": [
+        ["I’m joining a student project for the first time. What should I bring to the first meeting?", "Bring a short note with three things: what interests you about the project, how much time you can give it this week, and one question for the team. A page of rough notes is plenty."],
+        ["We only have fifteen minutes. What would be a good first question?", "Try asking, “What is one small thing I could finish before we next meet?” If the team names a task, check who can give you feedback and agree on a date. That gives you something concrete to take away."]
+      ]
+    },
+    {
+      "email": "course@demo.example", "name": "Jordan Lee", "category": "course", "tier": "quick",
+      "thread": "f34e94be-f810-491c-862f-1f9c241defc5", "title": "Finding a study routine",
+      "turns": [["My timetable changes every week. How can I make time to review my notes?", "Choose one small review task you can do after each class, such as writing down a question while the lecture is fresh. Then pick a longer review slot when you know the week’s timetable."]]
+    },
+    {
+      "email": "prospective@demo.example", "name": "Robin Patel", "category": "prospective", "tier": "quick",
+      "thread": "69fdb230-474b-4489-bed1-f3a869b3d89a", "title": "Preparing for a first conversation",
+      "turns": [["How could I introduce my interests in a short email?", "Pick one question you would enjoy working on. In a few sentences, explain why it interests you and mention something you have already tried. End with a specific question the reader can answer."]]
+    },
+    {
+      "email": "student@demo.example", "name": "Maya Chen", "category": "phd", "tier": "standard",
+      "thread": "23cf7673-09dd-43a8-8745-5040c765cfba", "title": "Choosing time steps in diffusion",
+      "turns": [["Why use different step sizes when simulating a diffusion?", "Smaller steps can help where the dynamics change rapidly. Larger steps elsewhere can save computation. One way to test a proposed schedule is to compare approximation error at the same total number of steps."]]
+    }
+  ]
+}

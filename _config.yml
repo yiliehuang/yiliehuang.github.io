@@ -201,6 +201,7 @@ exclude:
   - tmp
   - vendor
   - archive-layout-with-content/
+  - assistant-app/
   - categories/
   - collection-archive/
   - markdown/

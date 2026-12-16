@@ -1,3 +1,4 @@
 # Local preview overrides. Keep production values in _config.yml.
 url: "http://127.0.0.1:4000"
 baseurl: ""
+assistant_app_url: "http://127.0.0.1:4310/"

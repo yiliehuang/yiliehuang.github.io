@@ -1,0 +1,94 @@
+.ask-entry {
+  --ask-ink: #142e50;
+  --ask-blue: #23588b;
+  box-sizing: border-box;
+  width: min(1160px, 100%);
+  margin: clamp(28px, 6vw, 86px) auto;
+  padding: 0 clamp(16px, 4vw, 52px);
+  color: var(--ask-ink);
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.ask-entry *, .ask-entry *::before, .ask-entry *::after { box-sizing: border-box; }
+.ask-entry__card {
+  overflow: hidden;
+  border: 1px solid #cfdfef;
+  border-radius: 24px;
+  background: #f1f7fe;
+  box-shadow: 0 16px 46px -30px #345e8c60;
+}
+.ask-entry__hero { display: grid; grid-template-columns: 1.04fr 1fr; }
+.ask-entry__copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+  padding: clamp(37px, 5.5vw, 72px);
+  background: linear-gradient(130deg, #fafcff, #e8f2fe);
+}
+.ask-entry__label {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 0 0 17px;
+  color: #426790;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+.ask-entry__label::before { content: ""; width: 28px; height: 1px; background: #729cca; }
+.ask-entry h1 {
+  margin: 0;
+  color: var(--ask-ink);
+  font: 400 clamp(68px, 7.4vw, 99px)/1.01 Georgia, "Times New Roman", serif;
+  letter-spacing: -.052em;
+  word-spacing: .055em;
+}
+.ask-entry h1 em { color: var(--ask-blue); font-weight: inherit; }
+.ask-entry__intro { max-width: 34ch; margin: 22px 0 0; font-size: clamp(17px, 1.5vw, 20px); text-wrap: balance; color: #3d5672; }
+.ask-entry__actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 30px; }
+.ask-entry a { text-decoration: none; }
+.ask-entry a:focus-visible { outline: 3px solid #397cb8; outline-offset: 4px; }
+.ask-entry__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 45px;
+  border: 1px solid #aec7e3;
+  border-radius: 9px;
+  background: #ffffffd9;
+  padding: 10px 17px;
+  color: var(--ask-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.ask-entry__button:visited { color: var(--ask-ink); }
+.ask-entry__button:hover { color: var(--ask-ink); background: #e0edfc; }
+.ask-entry__button--primary, .ask-entry__button--primary:visited { color: white; background: var(--ask-blue); border-color: var(--ask-blue); }
+.ask-entry__button--primary:hover { color: white; background: #184571; }
+.ask-entry__art { min-height: 385px; background: #d7e9fb url("conversation.jpg") center / cover no-repeat; }
+.ask-entry__access { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 25px clamp(26px, 4.4vw, 56px); border-top: 1px solid #cfdfef; background: #fcfdff; }
+.ask-entry__help { display: flex; align-items: center; gap: 15px; }
+.ask-entry__key { display: grid; flex: 0 0 42px; place-items: center; height: 42px; border-radius: 50%; color: var(--ask-blue); background: #e7f1fc; }
+.ask-entry__help strong { display: block; margin: 0 0 3px; font-size: 15px; }
+.ask-entry__help p, .ask-entry__status { margin: 0; color: #4d647c; font-size: 14px; }
+.ask-entry__status { margin-top: 24px; }
+.ask-entry__admin, .ask-entry__admin:visited { display: inline-flex; align-items: center; flex-shrink: 0; gap: 8px; color: var(--ask-blue); font-size: 14px; font-weight: 600; }
+.ask-entry__admin:hover { color: #153e6a; text-decoration: underline; }
+@media (max-width: 700px) {
+  .ask-entry { margin: 24px auto 35px; }
+  .ask-entry__hero { grid-template-columns: 1fr; }
+  .ask-entry__copy { padding: 30px 25px; }
+  .ask-entry h1 { font-size: 68px; }
+  .ask-entry__intro { margin-top: 14px; }
+  .ask-entry__actions { margin-top: 21px; }
+  .ask-entry__button { padding: 10px 12px; gap: 9px; font-size: 14px; }
+  .ask-entry__art { min-height: 0; height: clamp(152px, 43vw, 245px); background-position: 50% 55%; }
+  .ask-entry__access { flex-wrap: wrap; gap: 15px; padding: 20px 24px; }
+  .ask-entry__key { display: none; }
+}
+@media (max-width: 350px) {
+  .ask-entry__actions, .ask-entry__button { width: 100%; }
+}

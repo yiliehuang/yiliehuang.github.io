@@ -1,0 +1,7 @@
+.env*
+!.env.example
+.next/
+.generated/
+.local/
+*.tsbuildinfo
+next-env.d.ts
