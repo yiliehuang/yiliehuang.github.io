@@ -8,8 +8,8 @@ permalink: publication/publications
 <ul>
   <li id="art-jmlr-2026"><strong>Huang, Y.</strong>, Tang, W., &amp; Zhou, X. (2026).
       <a href="/files/ART_JMLR_2026.pdf">Adaptive Reparametrized Time for Score-Based Diffusion Sampling</a>
-      (<a href="https://arxiv.org/abs/2607.02137">arXiv</a>).
-      Accepted for publication in <em>Journal of Machine Learning Research</em>.
+      (<a href="https://www.jmlr.org/papers/v27/26-2152.html">JMLR</a>; <a href="https://arxiv.org/abs/2607.02137">arXiv</a>).
+      <em>Journal of Machine Learning Research</em>, 27(267), 1–40.
   </li>
   <li id="mv-management-science-2026"><strong>Huang, Y.</strong>, Jia, Y., &amp; Zhou, X. (2026).
       <a href="/files/MV_ArXiv.pdf">Mean–Variance Portfolio Selection by Continuous-Time Reinforcement Learning: Algorithms, Regret Analysis, and Empirical Study</a>
@@ -30,7 +30,7 @@ permalink: publication/publications
 <h3>Conference Papers</h3>
 <ul>
   <li id="caps-ts-aaai-2027"><strong>Huang, Y.</strong> (2027).
-      CAPS-TS: Calibrated Amortized Proper-Score Guidance for Time-Series Completion with Frozen Diffusion Models.
+      <a href="/files/PACES_AAAI_2027.pdf">PACES: Probabilistic Amortized Completion via Energy-Score Guidance for Time Series with Frozen Diffusion Models</a>.
       Accepted at the <em>41st AAAI Conference on Artificial Intelligence (AAAI 2027)</em>.
   </li>
   <li id="tapes-icaif-2026"><strong>Huang, Y.</strong> (2026).
@@ -40,12 +40,12 @@ permalink: publication/publications
   </li>
   <li id="aid-neurips-2026"><strong>Huang, Y.</strong> &amp; Zhou, X. (2026).
       <a href="/files/AID_NeurIPS_2026.pdf">Amortized Guidance for Image Inpainting with Pretrained Diffusion Models</a>
-      (<a href="https://arxiv.org/abs/2605.13010">arXiv</a>).
+      (<a href="https://arxiv.org/abs/2605.13010">arXiv</a>; <a href="/files/posters/aid-neurips-2026-poster.pdf">Poster</a>).
       Accepted at <em>NeurIPS 2026</em>.
   </li>
   <li id="art-neurips-2026"><strong>Huang, Y.</strong>, Tang, W., &amp; Zhou, X. (2026).
       <a href="/files/ART_NeurIPS_2026.pdf">ART for Diffusion Sampling: A Reinforcement Learning Approach to Timestep Scheduling</a>
-      (<a href="https://arxiv.org/abs/2601.18681">arXiv</a>).
+      (<a href="https://arxiv.org/abs/2601.18681">arXiv</a>; <a href="/files/posters/art-neurips-2026-poster.pdf">Poster</a>).
       Accepted at <em>NeurIPS 2026</em>.
   </li>
   <li><strong>Huang, Y.</strong> (2025). 
