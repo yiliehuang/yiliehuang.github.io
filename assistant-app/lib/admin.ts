@@ -110,6 +110,13 @@ export async function updateModel(admin: Profile, tier: string, value: z.infer<t
     await audit(db, admin.id, 'model.update', tier);
   });
 }
+export async function setModelServicePaused(admin: Profile, paused: boolean) {
+  await runDb(async db => {
+    const changed = await db.query('update academic.model_service set paused=$1 where singleton and paused<>$1 returning paused', [paused]);
+    if (changed.length) await audit(db, admin.id, paused ? 'service.pause' : 'service.resume');
+  });
+}
+
 export async function editGrant(admin: Profile, value: z.infer<typeof grantInput>) {
   const start = new Date(value.starts), end = new Date(value.ends);
   const toMicro = value.currency === 'HKD' ? microUsdFromHkd : (usd: number) => Math.floor(usd * 1_000_000);

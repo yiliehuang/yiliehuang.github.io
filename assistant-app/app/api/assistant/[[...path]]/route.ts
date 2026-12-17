@@ -6,7 +6,7 @@ import { budgetView, currentGrant, reconcileCosts, totals } from '../../../../li
 import { answer, changeThread, chatInput, conversationInput, listThreads, threadFor } from '../../../../lib/chat';
 import { equal } from '../../../../lib/crypto';
 import { runDb } from '../../../../lib/db';
-import { env, liveIsConfigured } from '../../../../lib/env';
+import { emailAvailable, env, liveIsConfigured } from '../../../../lib/env';
 import { body, checkHost, checkOrigin, emailInput, Fault, idInput, json, passwordInput, tokenInput } from '../../../../lib/http';
 import { deliverMail } from '../../../../lib/mail';
 import { checkYesterday, dailyReport, housekeeping, listReports, refreshReport } from '../../../../lib/reports';
@@ -28,7 +28,7 @@ async function show(request: Request, path: string[]) {
       await housekeeping();
       lastLocalCleanup = dayKey();
     }
-    const preview = { demo: env.demo, disposable: env.demo && !env.demoPersistent };
+    const preview = { demo: env.demo, disposable: env.demo && !env.demoPersistent, emailAvailable: emailAvailable() };
     const profile = await auth.session(request, section === 'owner' ? 'admin' : 'member');
     if (!profile) return json({ ...preview, status: 'guest' });
     const policy = effectivePolicy(profile.category, profile.policy);
@@ -103,7 +103,7 @@ async function perform(request: Request, path: string[]) {
   }
   checkOrigin(request);
   if (!env.demo && !liveIsConfigured()) throw new Fault(503, 'Access is not open yet.');
-  if (!env.demo && ['apply','forgot'].includes(section) && (!env.mailEnabled || !env.mailKey || !env.mailFrom)) {
+  if (['apply','forgot'].includes(section) && !emailAvailable()) {
     throw new Fault(503, 'Email verification is not available yet.');
   }
   if (section === 'login' || (section === 'owner' && operation === 'login')) {
@@ -165,6 +165,11 @@ async function perform(request: Request, path: string[]) {
         return json({ ok: true });
       }
       case 'budget': {
+        if (id === 'service') {
+          const { paused } = await body(request, z.object({ paused: z.boolean() }).strict());
+          await admin.setModelServicePaused(owner, paused);
+          return json({ ok: true });
+        }
         await admin.editGrant(owner, await body(request, admin.grantInput));
         notifyAfter();
         return json({ ok: true });

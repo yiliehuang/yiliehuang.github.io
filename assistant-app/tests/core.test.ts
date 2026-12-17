@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setModelServicePaused } from '../lib/admin';
 import { activeProfile, decideApplication, login, logout, setPassword, startApplication, verifyApplication } from '../lib/auth';
-import { budgetView, currentGrant, modelFor, notifyThresholds, reserve, settle, tokensCost, totals } from '../lib/budget';
+import { budgetView, checkHold, currentGrant, haltGrant, modelFor, notifyThresholds, reconcileCosts, reserve, settle, tokensCost, totals } from '../lib/budget';
 import { answer, threadFor } from '../lib/chat';
 import { readMember, removePreviewExamples, runDb } from '../lib/db';
 import { env } from '../lib/env';
@@ -195,6 +196,70 @@ test('20%, 10%, 5% notices are once per grant, and the 5% reserve stops model ca
     inputUpper: 800, useSearch: false,
   })), /paused/);
   await runDb(db => db.query('update academic.grants set other_micro=0 where id=$1', [grant.id]));
+});
+
+test('the owner can pause new chat, search and summary calls independently of grant accounting', async () => {
+  const owner = await activeProfile(demoRequest(await signInAdmin()), true);
+  const book = (purpose: 'chat' | 'report', useSearch = false) => runDb(async db => reserve(db, {
+    id: randomUUID(), purpose, useSearch, tier: 'quick', model: await modelFor(db, 'quick'), inputUpper: 600,
+  }));
+  const booking = await book('report');
+  const before = await runDb(budgetView);
+  try {
+    await setModelServicePaused(owner, true);
+    const paused = await runDb(budgetView);
+    assert.equal(paused.enabled, false);
+    assert.equal(paused.remaining, before.remaining);
+    await assert.rejects(book('chat', true), /paused/);
+    await assert.rejects(book('report'), /paused/);
+    await assert.rejects(checkHold(booking), /paused/);
+    await setModelServicePaused(owner, false);
+    await checkHold(booking);
+    assert.equal((await runDb(budgetView)).enabled, true);
+  } finally {
+    await setModelServicePaused(owner, false);
+    await runDb(db => settle(db, booking, zeroUsage()));
+  }
+});
+
+test('an unverified balance blocks new and reserved work until a complete cost check succeeds', async t => {
+  const grant = (await runDb(db => currentGrant(db)))!;
+  const settings = { ...env };
+  const book = () => runDb(async db => reserve(db, { id: randomUUID(), purpose: 'report', tier: 'quick',
+    model: await modelFor(db, 'quick'), inputUpper: 800, useSearch: false }));
+  const held = await book();
+  let response = new Response(null, { status: 503 });
+  t.mock.method(globalThis, 'fetch', async () => response.clone());
+  try {
+    Object.assign(env, { demo: false, giftOnly: true, db: 'test', openai: 'test', costs: 'test',
+      supabaseUrl: 'https://auth.example', supabasePublic: 'test', supabaseSecret: 'test', origin: 'https://assistant.example' });
+    await runDb(db => db.query("update academic.grants set reconciled_at=now()-interval '25 hours' where id=$1", [grant.id]));
+    assert.equal((await runDb(budgetView)).enabled, false);
+    await assert.rejects(book(), /balance is verified/);
+    await assert.rejects(checkHold(held), /paused/);
+    await reconcileCosts();
+    assert.match((await runDb(db => currentGrant(db)))!.halt_reason!, /could not be verified/);
+    response = Response.json({ data: [], has_more: true, next_page: null });
+    await reconcileCosts();
+    assert.equal((await runDb(budgetView)).enabled, false);
+    response = Response.json({ data: [], has_more: false });
+    await reconcileCosts();
+    assert.equal((await runDb(budgetView)).enabled, true);
+    await checkHold(held);
+    response = new Response(null, { status: 503 });
+    await reconcileCosts();
+    await runDb(db => haltGrant(db, grant.id, 'Provider charge requires review.'));
+    response = Response.json({ data: [], has_more: false });
+    await reconcileCosts();
+    assert.equal((await runDb(db => currentGrant(db)))?.halt_reason, 'Provider charge requires review.');
+  } finally {
+    Object.assign(env, settings);
+    await runDb(async db => {
+      await settle(db, held, zeroUsage());
+      await db.query('update academic.grants set halt_reason=$2,reconciled_at=$3 where id=$1',
+        [grant.id, grant.halt_reason, grant.reconciled_at]);
+    });
+  }
 });
 
 test('chat streams a saved answer, rejects an unauthorized tier and keeps history private', async () => {

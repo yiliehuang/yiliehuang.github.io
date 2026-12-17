@@ -151,6 +151,12 @@ create table if not exists academic.source_controls (
   enabled boolean not null default true
 );
 
+create table if not exists academic.model_service (
+  singleton boolean primary key check (singleton),
+  paused boolean not null default false
+);
+insert into academic.model_service(singleton) values (true) on conflict do nothing;
+
 create table if not exists academic.grants (
   id uuid primary key default gen_random_uuid(),
   starts_at timestamptz not null,

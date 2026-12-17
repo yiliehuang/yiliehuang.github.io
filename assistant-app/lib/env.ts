@@ -33,3 +33,7 @@ export function liveIsConfigured() {
 export function canCallModel() {
   return env.demo || Boolean(liveIsConfigured() && env.giftOnly && env.openai);
 }
+
+export function emailAvailable() {
+  return env.demo || Boolean(env.mailEnabled && env.mailKey && env.mailFrom);
+}

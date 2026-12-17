@@ -14,6 +14,7 @@ name                     : &name "Yilie Huang"
 description: "Research in reinforcement learning, stochastic control, and financial engineering by Yilie Huang, Assistant Professor in the Department of Applied Mathematics at The Hong Kong Polytechnic University."
 url: "https://yiliehuang.github.io"
 baseurl: ""
+assistant_app_url: "https://yilie-huang-ask-me.onrender.com/"
 repository: "academicpages/academicpages.github.io"
 
 # Site Author - The following control what appear as part of the author content on the side bar.

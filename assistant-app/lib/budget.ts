@@ -27,6 +27,16 @@ export function actualSearchCost(input: number, output: number, calls: number) {
   return searchCharge * calls + tokensCost(input + calls * searchBillableTokens, output, searchPrices);
 }
 export function spendLimit(grant: Grant) { return Math.floor(Number(grant.grant_micro) * 95 / 100); }
+const costsUnavailable = 'The organization cost check could not be verified.';
+function fundingConfirmed(grant: Grant) {
+  const age = Date.now() - new Date(grant.reconciled_at).getTime();
+  return !grant.halt_reason && (env.demo || (age >= -60_000 && age < 24 * 3600_000));
+}
+
+async function ownerPaused(db: Db) {
+  const [service] = await db.query<{ paused: boolean }>('select paused from academic.model_service where singleton for share');
+  return service?.paused !== false;
+}
 
 export async function currentGrant(db: Db, lock = false) {
   return (await db.query<Grant>(`select * from academic.grants
@@ -84,9 +94,10 @@ type Reserve = {
 
 export async function reserve(db: Db, request: Reserve): Promise<Reservation> {
   if (!canCallModel()) throw new Fault(503, 'Model service is paused until the grant-only setup is confirmed.');
+  if (await ownerPaused(db)) throw new Fault(503, 'Ask Me is paused. Your chat history is available.');
   const grant = await currentGrant(db, true);
   if (!grant || new Date(grant.ends_at).getTime() - Date.now() < 8 * 60_000) throw new Fault(503, 'Model service is paused while the next API grant is verified.');
-  if (grant.halt_reason) throw new Fault(503, 'Model service is paused while the owner checks API billing.');
+  if (!fundingConfirmed(grant)) throw new Fault(503, 'Model service is paused while the grant balance is verified.');
   const meter = await meterFor(db, grant);
   const available = spendLimit(grant) - meter.billedMicro - meter.heldMicro;
   if (available <= 0) throw new Fault(503, 'Model service is paused at the shared credit limit. You can still read your history.');
@@ -147,11 +158,12 @@ export async function settle(db: Db, booking: Reservation, usage: Usage | null, 
 
 export async function checkHold(booking: Reservation) {
   await runDb(async db => {
+    if (await ownerPaused(db)) throw new Fault(503, 'Ask Me is paused.');
     const grant = await currentGrant(db, true);
     const [held] = grant ? await db.query(`select id from academic.runs
       where id=$1 and grant_id=$2 and state='held' and created_at>now()-interval '12 minutes'`,
       [booking.id, grant.id]) : [];
-    if (!canCallModel() || !grant || !held || grant.halt_reason ||
+    if (!canCallModel() || !grant || !held || !fundingConfirmed(grant) ||
       new Date(grant.ends_at).getTime() - Date.now() < 7 * 60_000) throw new Fault(503, 'Model service is paused.');
     const meter = await meterFor(db, grant);
     if (meter.billedMicro + meter.heldMicro > spendLimit(grant)) throw new Fault(503, 'Model service is paused at the shared credit limit.');
@@ -159,19 +171,21 @@ export async function checkHold(booking: Reservation) {
 }
 
 export async function budgetView(db: Db) {
+  const pausedByOwner = await ownerPaused(db);
   const grant = await currentGrant(db);
-  if (!grant) return { grant: null, available: 0, remaining: 0, billedMicro: 0, heldMicro: 0, enabled: false };
+  if (!grant) return { grant: null, pausedByOwner, available: 0, remaining: 0, billedMicro: 0, heldMicro: 0, enabled: false };
   const meter = await meterFor(db, grant);
   return {
-    grant, ...meter, remaining: Math.max(0, Number(grant.grant_micro) - meter.billedMicro),
+    grant, pausedByOwner, ...meter, remaining: Math.max(0, Number(grant.grant_micro) - meter.billedMicro),
     available: Math.max(0, spendLimit(grant) - meter.billedMicro - meter.heldMicro),
-    enabled: canCallModel() && !grant.halt_reason && meter.billedMicro < spendLimit(grant) &&
+    enabled: !pausedByOwner && canCallModel() && fundingConfirmed(grant) && meter.billedMicro + meter.heldMicro < spendLimit(grant) &&
       new Date(grant.ends_at).getTime() - Date.now() >= 8 * 60_000,
   };
 }
 
 export async function haltGrant(db: Db, id: string, reason: string) {
-  const updated = await db.query('update academic.grants set halt_reason=$2 where id=$1 and halt_reason is null returning id', [id, reason]);
+  const updated = await db.query('update academic.grants set halt_reason=$2 where id=$1 and (halt_reason is null or halt_reason=$3) returning id',
+    [id, reason, costsUnavailable]);
   if (updated.length) await queueMail(db, 'billing-paused-' + id, env.ownerEmail, 'Ask Me billing review required',
     [reason, 'New model requests are paused.', publicUrl('/admin?view=budget')]);
 }
@@ -180,33 +194,48 @@ export async function reconcileCosts() {
   if (env.demo || !env.costs) return;
   const grant = await runDb(db => currentGrant(db));
   if (!grant) return;
+  const checkedAt = new Date().toISOString();
   const start = Math.floor(new Date(grant.starts_at).getTime() / 1000);
   const params = new URLSearchParams({ start_time: String(start), limit: '31', bucket_width: '1d' });
   let micro = 0;
+  const seenPages = new Set<string>();
   try {
     do {
       const response = await fetch('https://api.openai.com/v1/organization/costs?' + params, {
         headers: { Authorization: 'Bearer ' + env.costs }, signal: AbortSignal.timeout(5000),
       });
-      if (!response.ok) return;
+      if (!response.ok) throw Error('Cost service unavailable');
       const page = await response.json() as {
         data: { results: { amount: { value: number; currency: string } }[] }[];
         has_more: boolean; next_page: string | null;
       };
       for (const bucket of page.data) for (const entry of bucket.results) {
-        if (entry.amount.currency.toLowerCase() !== 'usd' || !Number.isFinite(entry.amount.value)) return;
+        if (entry.amount.currency.toLowerCase() !== 'usd' || !Number.isFinite(entry.amount.value)) throw Error('Unrecognized cost');
         micro += Math.ceil(Math.max(0, entry.amount.value) * 1_000_000);
       }
-      if (!page.has_more || !page.next_page || params.get('page') === page.next_page) break;
+      if (page.has_more === false) break;
+      if (page.has_more !== true || !page.next_page || seenPages.has(page.next_page)) throw Error('Incomplete cost report');
+      seenPages.add(page.next_page);
       params.set('page', page.next_page);
     } while (true);
-  } catch { return; }
+  } catch {
+    await runDb(async db => {
+      const changed = await db.query(`update academic.grants set halt_reason=$2, reconciled_at=$3
+        where id=$1 and (halt_reason is null or halt_reason=$2) and reconciled_at <= $3 returning id`,
+        [grant.id, costsUnavailable, checkedAt]);
+      if (changed.length) await queueMail(db, 'costs-unavailable-' + grant.id, env.ownerEmail,
+        'Ask Me cost check unavailable', [costsUnavailable, 'Model calls are paused until a successful check.', publicUrl('/admin?view=budget')]);
+    });
+    return;
+  }
   await runDb(async db => {
     const active = await currentGrant(db, true);
-    if (active?.id !== grant.id) return;
+    if (active?.id !== grant.id || new Date(active.reconciled_at).getTime() > Date.parse(checkedAt)) return;
     const before = await meterFor(db, active);
     const extra = Math.max(Number(active.other_micro), micro - (before.billedMicro - Number(active.other_micro)));
-    await db.query('update academic.grants set other_micro=$2,reconciled_at=now() where id=$1', [active.id, extra]);
+    await db.query(`update academic.grants set other_micro=$2, reconciled_at=$3,
+      halt_reason=case when halt_reason=$4 then null else halt_reason end where id=$1`,
+      [active.id, extra, checkedAt, costsUnavailable]);
     active.other_micro = extra;
     await notifyThresholds(db, active, (await meterFor(db, active)).billedMicro);
   });

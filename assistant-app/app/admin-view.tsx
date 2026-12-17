@@ -16,7 +16,7 @@ const nav = [
 ] as const;
 type Budget = {
   grant: { grant_micro: string | number; starts_at: string; ends_at: string; reconciled_at: string; halt_reason: string | null } | null;
-  available: number; remaining: number; billedMicro: number; heldMicro: number; enabled: boolean;
+  available: number; remaining: number; billedMicro: number; heldMicro: number; enabled: boolean; pausedByOwner: boolean;
 };
 type RequestRow = { id: string; email: string; name: string; institution: string; verified_at: string; state: string };
 type AdminUser = {
@@ -294,6 +294,7 @@ function Reports({ day, demo, navigate }: { day: string; demo: boolean; navigate
 function BudgetPage({ demo }: { demo: boolean }) {
   const data = useData<Budget & { tokens: { input: number; output: number; reserved: number } | null }>('owner/budget');
   const submit = useSave();
+  const service = useSave();
   function reconcile(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const values = new FormData(e.currentTarget);
@@ -311,6 +312,15 @@ function BudgetPage({ demo }: { demo: boolean }) {
     <Load error={data.error} loading={!data.value} />
     {data.value && <>
       <BudgetSummary value={data.value} demo={demo} />
+      <section className="panel editor">
+        <h2>Ask Me model access</h2>
+        <p className="muted">Pausing stops new model calls on this site. People can still read their conversations.</p>
+        <button className="secondary" disabled={service.busy} onClick={() => void service.save(async () => {
+          await api('owner/budget/service', { paused: !data.value!.pausedByOwner });
+          data.reload();
+        })}>{data.value.pausedByOwner ? 'Resume Ask Me' : 'Pause Ask Me'}</button>
+        <ErrorLine text={service.error} />
+      </section>
       {data.value.tokens && <div className="panel"><strong>{number(data.value.tokens.input + data.value.tokens.output)} {demo ? 'simulated' : 'reported'} tokens this grant period</strong>
         <small className="usage-breakdown">{number(data.value.tokens.input)} input · {number(data.value.tokens.output)} output
           {data.value.tokens.reserved > 0 && ' · ' + number(data.value.tokens.reserved) + ' reserved separately'}</small></div>}

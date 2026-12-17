@@ -180,6 +180,15 @@ test('local browser: registration, password-only access, editable user limits, H
     await owner.getByRole('button', { name: 'Usage & budget', exact: true }).click();
     await owner.getByText(/^simulated grant balance$/i).waitFor();
     await owner.getByText(/simulated tokens this grant period/).waitFor();
+    assert.equal((await publicPage.request.post(base + '/api/assistant/owner/budget/service', {
+      headers: { Origin: base }, data: { paused: true },
+    })).status(), 401);
+    await owner.getByRole('button', { name: 'Pause Ask Me' }).click();
+    await owner.getByRole('button', { name: 'Resume Ask Me' }).waitFor();
+    assert.equal((await (await publicPage.request.get(base + '/api/assistant/limits')).json()).modelService, false);
+    assert.equal((await publicPage.request.get(base + '/api/assistant/threads/' + thread)).status(), 200);
+    await owner.getByRole('button', { name: 'Resume Ask Me' }).click();
+    await owner.getByRole('button', { name: 'Pause Ask Me' }).waitFor();
     assert.equal(await owner.getByLabel('Confirmed grant amount (HK$)').inputValue(), '1560');
     await owner.getByLabel('Confirmed remaining grant (HK$)').fill('78.00');
     await owner.getByRole('checkbox', { name: /verified this is an active/ }).check();

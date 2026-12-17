@@ -63,6 +63,13 @@ export function AuthView({ current, view, admin, navigate, refresh }: AuthProps)
   if (current.status === 'closed') return <AccessShell demo={false}><div className="auth-card">
     <LockKeyhole size={24} /><h1>Access is not open yet</h1><p>Access requests will open when the assistant is available.</p>
   </div></AccessShell>;
+  if (current.emailAvailable === false && (view === 'forgot' || (view === 'request' && !admin))) {
+    return <AccessShell demo={current.demo}><div className="auth-card">
+      {back}<h1>{view === 'forgot' ? 'Reset your password' : 'Request access'}</h1>
+      <p className="muted">{view === 'forgot' ? 'Password reset emails are temporarily unavailable. Please check back soon.'
+        : 'University email verification is temporarily unavailable. Please check back soon.'}</p>
+    </div></AccessShell>;
+  }
   if (view === 'request' && !admin) return <AccessShell demo={current.demo}><div className="auth-card">
     {back}<h1>{verifying ? 'Check your email' : 'Request access'}</h1>
     <p className="muted">{verifying ? 'Enter the verification code sent to your university email.' : 'Verify your university email. Once your request is approved, you’ll receive a link to set your password.'}</p>
