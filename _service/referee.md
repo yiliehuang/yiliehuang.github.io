@@ -10,9 +10,10 @@ permalink: /service/referee
   <li>Mathematics of Operations Research</li>
   <li>SIAM Journal on Control and Optimization</li>
   <li>Quantitative Finance</li>
-  <li>Journal of the Operational Research Society</li>
+  <li>Journal of the Operational Research Society (Outstanding Reviewer)</li>
   <li>Mathematics and Financial Economics</li>
   <li>IMA Journal of Management Mathematics</li>
+  <li>Applied Mathematical Finance</li>
   <li>Digital Finance</li>
 </ul>
 <h3>Conferences and Workshops</h3>
