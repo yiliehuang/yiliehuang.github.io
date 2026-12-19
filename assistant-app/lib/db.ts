@@ -105,6 +105,7 @@ async function init(): Promise<Driver> {
     const directory = env.demoPersistent ? resolve('.local', port === '4310' ? 'postgres' : 'postgres-' + port) : undefined;
     const pg = new PGlite(directory);
     await pg.exec(await readFile(resolve('db/001-assistant.sql'), 'utf8'));
+    await pg.exec(await readFile(resolve('db/004-chat-documents.sql'), 'utf8'));
     const driver: Driver = { transaction: (work) => pg.transaction(tx => work({
       query: async <T extends QueryResultRow>(sql: string, args?: unknown[]) => (await tx.query<T>(sql, args)).rows,
     })) };

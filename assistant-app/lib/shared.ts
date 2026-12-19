@@ -34,9 +34,30 @@ export type Profile = {
   policy: Partial<Policy>;
 };
 export type Source = { title: string; url: string; locator?: string; kind: 'publication' | 'web' };
+export type ChatDocument = { id: string; name: string; kind: 'document' | 'image'; bytes: number };
+export const attachmentLimit = 3;
+export const mebibyte = 1024 * 1024;
+export const attachmentLimits: Record<Tier, { file: number; total: number }> = {
+  quick: { file: 2, total: 4 },
+  standard: { file: 4, total: 8 },
+  research: { file: 8, total: 12 },
+  deep: { file: 12, total: 20 },
+};
+export const imageExtensions = ['.png', '.jpg', '.jpeg'] as const;
+export const attachmentExtensions = ['.pdf', '.docx', '.txt', '.md', ...imageExtensions] as const;
+export const isImageAttachment = (name: string) => imageExtensions.some(extension => name.toLowerCase().endsWith(extension));
+export function attachmentTooLarge(sizes: number[], tier: Tier) {
+  const { file, total } = attachmentLimits[tier];
+  if (sizes.length > attachmentLimit) return 'Attach up to three files per question.';
+  if (sizes.some(bytes => bytes <= 0)) return 'Empty files cannot be attached.';
+  if (sizes.some(bytes => bytes > file * mebibyte)) return tierNames[tier] + ' allows up to ' + file + ' MB per file.';
+  if (sizes.reduce((sum, bytes) => sum + bytes, 0) > total * mebibyte) return tierNames[tier] + ' allows up to ' + total + ' MB per question.';
+  return '';
+}
 export type Message = {
   id: string; role: 'user' | 'assistant'; content: string; tier: Tier | null;
   sources: Source[]; completion: 'complete' | 'stopped' | 'failed'; created_at: string;
+  documents?: ChatDocument[]; document_excerpts?: boolean; revision_name?: string | null;
 };
 export type Conversation = { id: string; title: string; archived: boolean; updated_at: string };
 export type Model = {

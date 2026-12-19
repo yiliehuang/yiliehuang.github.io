@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import sharp from 'sharp';
 
 const base = process.env.ACADEMIC_BROWSER_URL ?? 'http://127.0.0.1:4311';
 const executable = process.env.ACADEMIC_BROWSER_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -172,6 +173,78 @@ test('local browser: registration, password-only access, editable user limits, H
     await other.getByRole('button', { name: 'Send question' }).click();
     await other.getByRole('heading', { name: 'Local preview response' }).waitFor();
     assert.equal(new URL(other.url()).searchParams.get('thread'), project.thread);
+
+    const chooser = publicPage.waitForEvent('filechooser');
+    await publicPage.getByRole('button', { name: 'Attach files' }).click();
+    await (await chooser).setFiles({ name: 'meeting-notes.txt', mimeType: 'text/plain',
+      buffer: Buffer.from('A synthetic planning note for the document test.') });
+    await publicPage.getByRole('button', { name: 'Revise as Word' }).click();
+    await publicPage.getByLabel('Ask a question').fill('Rewrite these notes in a professional tone.');
+    await publicPage.getByRole('button', { name: 'Send question' }).click();
+    const download = publicPage.getByRole('link', { name: 'Download revised Word document' });
+    await download.waitFor();
+    const revision = new URL(await download.getAttribute('href'), base).href;
+    const response = await publicPage.request.get(revision);
+    assert.equal(response.status(), 200);
+    assert.equal((await response.body()).subarray(0, 2).toString(), 'PK');
+    const extract = new URL(await publicPage.getByRole('link', { name: 'meeting-notes.txt' }).getAttribute('href'), base).href;
+    assert.equal(await (await publicPage.request.get(extract)).text(), 'A synthetic planning note for the document test.');
+    assert.equal((await other.request.get(extract)).status(), 404);
+    assert.equal((await other.request.get(revision)).status(), 404);
+    assert.equal((await other.request.post(base + '/api/assistant/chat', {
+      headers: { Origin: base }, data: { id: crypto.randomUUID(), thread: project.thread, tier: 'quick',
+        prompt: 'Review this document.', documentIds: [new URL(extract).pathname.split('/').at(-1)] },
+    })).status(), 404);
+    await publicPage.reload();
+    await download.waitFor();
+    await publicPage.getByRole('button', { name: 'Remove meeting-notes.txt' }).waitFor();
+    await download.scrollIntoViewIfNeeded();
+    await screenshot(publicPage, 'document-revision');
+    await publicPage.getByLabel('Ask a question').fill('Summarize the same notes in one sentence.');
+    await publicPage.getByRole('button', { name: 'Send question' }).click();
+    await publicPage.getByText('Summarize the same notes in one sentence.', { exact: true }).waitFor();
+    await publicPage.getByRole('button', { name: 'Send question' }).waitFor();
+    const followup = await (await publicPage.request.get(base + '/api/assistant/threads/' + thread)).json();
+    assert.equal(followup.messages.at(-2).documents[0].name, 'meeting-notes.txt');
+
+    await publicPage.getByRole('button', { name: 'New conversation' }).click();
+    await publicPage.getByLabel('Model', { exact: true }).selectOption('quick');
+    await publicPage.getByText(/Quick attachments: 2 MB per file · 4 MB total/).waitFor();
+    const oversized = await publicPage.request.post(base + '/api/assistant/chat', {
+      headers: { Origin: base, 'X-Ask-Me-Tier': 'quick' },
+      multipart: {
+        request: JSON.stringify({ id: crypto.randomUUID(), tier: 'quick', prompt: 'Read the file.' }),
+        files: { name: 'large.png', mimeType: 'image/png', buffer: Buffer.alloc(2 * 1024 * 1024 + 1) },
+      },
+    });
+    assert.equal(oversized.status(), 413);
+    const imageChooser = publicPage.waitForEvent('filechooser');
+    await publicPage.getByRole('button', { name: 'Attach files' }).click();
+    const png = await sharp({ create: { width: 90, height: 60, channels: 3, background: '#2267b4' } }).png().toBuffer();
+    await (await imageChooser).setFiles({ name: 'chart.png', mimeType: 'image/png', buffer: png });
+    assert.equal(await publicPage.getByRole('button', { name: 'Revise as Word' }).count(), 0);
+    await publicPage.getByLabel('Ask a question').fill('Describe this image.');
+    await publicPage.getByRole('button', { name: 'Send question' }).click();
+    await publicPage.getByText(/Image analysis is simulated in the preview/).waitFor();
+    await publicPage.waitForURL(/thread=/);
+    const imageLink = publicPage.getByRole('link', { name: 'chart.png' });
+    await imageLink.waitFor();
+    const imageUrl = new URL(await imageLink.getAttribute('href'), base).href;
+    const imageResponse = await publicPage.request.get(imageUrl);
+    assert.equal(imageResponse.headers()['content-type'], 'image/jpeg');
+    assert.equal((await other.request.get(imageUrl)).status(), 404);
+    await publicPage.reload();
+    await publicPage.getByRole('button', { name: 'Remove chart.png' }).waitFor();
+    await publicPage.getByLabel('Ask a question').fill('Explain the same image in one line.');
+    await publicPage.getByRole('button', { name: 'Send question' }).click();
+    await publicPage.getByText('Explain the same image in one line.', { exact: true }).waitFor();
+    await publicPage.getByRole('button', { name: 'Send question' }).waitFor();
+    const imageThread = new URL(publicPage.url()).searchParams.get('thread');
+    const resumed = await (await publicPage.request.get(base + '/api/assistant/threads/' + imageThread)).json();
+    assert.equal(resumed.messages.at(-2).documents[0].kind, 'image');
+    assert.deepEqual(resumed.messages.at(-1).sources, []);
+    await publicPage.getByRole('link', { name: 'chart.png' }).last().scrollIntoViewIfNeeded();
+    await screenshot(publicPage, 'image-attachment');
 
     await owner.getByRole('button', { name: 'Daily reports', exact: true }).click();
     await owner.getByRole('button', { name: 'Open conversation' }).first().waitFor();

@@ -5,6 +5,31 @@ import { Fault, redactContacts } from './http';
 import type { Model, Source } from './shared';
 
 export type Turn = { role: 'developer' | 'user' | 'assistant'; content: string };
+export type ImagePart = { type: 'input_image'; image_url: string; detail: 'low' | 'high' };
+function responseInput(input: Turn[], images: ImagePart[]) {
+  if (!images.length) return input;
+  return input.map((turn, i) => i !== input.length - 1 ? turn : {
+    role: turn.role,
+    content: [{ type: 'input_text', text: turn.content }, ...images],
+  });
+}
+
+export async function countImageInput(model: Model, instructions: string, input: Turn[], images: ImagePart[], signal: AbortSignal) {
+  if (env.demo) return measureInput(instructions, input) + 400 * images.length;
+  if (!canCallModel()) throw new Fault(503, 'Model service is paused.');
+  const response = await fetch('https://api.openai.com/v1/responses/input_tokens', {
+    method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+    headers: { Authorization: 'Bearer ' + env.openai, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: model.model_id, instructions, input: responseInput(input, images) }),
+  }).catch(() => null);
+  if (!response?.ok) {
+    if (response?.status === 400 || response?.status === 422) throw new Fault(400, 'The selected model could not read these images. Try a smaller image or a different model.');
+    throw new Fault(503, 'Could not check image usage. Please retry in a moment.');
+  }
+  const result = await response.json().catch(() => null);
+  if (!safeCount(result?.input_tokens) || result.input_tokens < 1) throw new Fault(503, 'Could not verify image usage. Please try again.');
+  return result.input_tokens as number;
+}
 export const chatInstructions = 'You are Ask Me, the AI assistant on Yilie Huang’s website. Speak as an AI. Welcome questions on any topic. ' +
   'Give practical answers to everyday questions. Use relevant public evidence for factual or research claims. ' +
   'Claims about the owner must be supported by the supplied approved sources. Do not infer personal information, discuss unpublished work, or expose private details. ' +
@@ -107,9 +132,11 @@ export async function webSearch(keywords: string, signal: AbortSignal) {
   return { notes: notes.join('\n').slice(0, 1900), sources: [...found.values()].slice(0, 8), usage };
 }
 export async function complete(booking: Reservation, instructions: string, input: Turn[], signal: AbortSignal,
-  delta: (text: string) => void, sources: Source[] = [], task: 'chat' | 'report' = 'chat') {
+  delta: (text: string) => void, sources: Source[] = [], task: 'chat' | 'report' | 'revision' = 'chat', images: ImagePart[] = []) {
   if (env.demo) {
     const answer = task === 'report' ? 'The visitor asked a follow-up question.'
+      : task === 'revision' ? '# Revised document\n\nThis is a simulated revision for the local preview.'
+      : images.length ? '### Local preview response\n\nThe image is attached to this conversation. Image analysis is simulated in the preview.'
       : '### Local preview response\n\n' + (sources.length
         ? 'A related source is **' + sources[0].title + '** [1]. You can open it below.'
         : 'Your question has been added to this conversation.') +
@@ -119,13 +146,13 @@ export async function complete(booking: Reservation, instructions: string, input
       await new Promise(resolve => setTimeout(resolve, 12));
       delta(piece);
     }
-    const n = Math.max(230, Math.ceil(measureInput(instructions, input) / 3));
+    const n = Math.max(230, Math.ceil(measureInput(instructions, input) / 3)) + 256 * images.length;
     const output = 132 + (booking.model.effort === 'max' ? 120 : 0);
     return { usage: { input: n, output, reasoning: output - 110, search: 0,
       micro: tokensCost(n, output, booking.model) }, completion: 'complete' as const };
   }
   const response = await send({
-    model: booking.model.model_id, instructions, input, stream: true,
+    model: booking.model.model_id, instructions, input: responseInput(input, images), stream: true,
     max_output_tokens: booking.maxOutput,
     // With no explicit breakpoints, GPT-6 bills ordinary input at the reserved rate.
     ...(/^gpt-6[.-]/.test(booking.model.model_id) ? { prompt_cache_options: { mode: 'explicit' } } : {}),

@@ -1,10 +1,11 @@
 'use client';
-import { Archive, ArrowUp, Check, ChevronDown, Clipboard, Globe2, MessageCircle, PanelLeftClose,
-  PanelLeftOpen, Pencil, Plus, RotateCcw, Search, Square, Sparkles } from 'lucide-react';
+import { Archive, ArrowUp, Check, ChevronDown, Clipboard, Download, FileText, Globe2, Image as ImageIcon, MessageCircle, PanelLeftClose,
+  PanelLeftOpen, Paperclip, Pencil, Plus, RotateCcw, Search, Square, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, apiPath, formatDate, messageOf, number, type Destination, type Visitor, useData } from './client';
+import { api, apiPath, messageOf, number, type Destination, type Visitor, useData } from './client';
 import { Document, ErrorLine, Pending, SourceList } from './common';
-import { money, tierNames, type Conversation, type Message, type Tier } from '../lib/shared';
+import { attachmentExtensions, attachmentLimit, attachmentLimits, attachmentTooLarge, isImageAttachment, money, tierNames,
+  type ChatDocument, type Conversation, type Message, type Tier } from '../lib/shared';
 
 type Limits = {
   daily: { questions: number; tokens: number; reservedTokens: number; deep: number; micro: number };
@@ -34,8 +35,12 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
   const [rename, setRename] = useState(false);
   const [title, setTitle] = useState('');
   const [copied, setCopied] = useState('');
+  const [uploads, setUploads] = useState<File[]>([]);
+  const [selection, setSelection] = useState<ChatDocument[] | null>(null);
+  const [revise, setRevise] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (window.matchMedia('(max-width: 790px)').matches) setSidebar(false); }, []);
   useEffect(() => {
     if (thread.value && thread.value.conversation.id === id && !controller.current) {
@@ -44,35 +49,61 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
     }
   }, [thread.value, id]);
   useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => { setUploads([]); setSelection(null); setRevise(false); }, [id]);
   useEffect(() => {
     if (running) end.current?.scrollIntoView({ block: 'end' });
   }, [partial, running]);
   const messages = snapshot.id === id || running ? snapshot.messages : thread.value?.conversation.id === id ? thread.value.messages : [];
+  const lastQuestion = messages.findLast(message => message.role === 'user');
+  const saved = selection ?? lastQuestion?.documents ?? [];
+  const attachmentCount = saved.length + uploads.length;
+  const images = saved.filter(document => document.kind === 'image').length + uploads.filter(file => isImageAttachment(file.name)).length;
+  const canRevise = attachmentCount === 1 && images === 0;
+  const revisionMode = revise && canRevise;
+  const limit = attachmentLimits[tier];
+  const attachmentError = attachmentTooLarge([...saved.map(document => document.bytes), ...uploads.map(file => file.size)], tier);
+  const canSend = limits.value?.modelService !== false && user.models.includes(tier);
   const filtered = (threads.value ?? []).filter(item => item.archived === archives && item.title.toLowerCase().includes(query.toLowerCase()));
 
   function openThread(threadId?: string) {
     if (running) return;
-    setError(''); setRename(false); setTitle('');
+    setError(''); setRename(false); setTitle(''); setUploads([]); setSelection(null); setRevise(false);
     setSnapshot({ id: threadId ?? '', messages: [] });
     navigate('chat', threadId ? { thread: threadId } : {});
     if (window.innerWidth < 790) setSidebar(false);
   }
 
+  function addFiles(files: File[]) {
+    if (!files.length) return;
+    const next = [...uploads, ...files];
+    if (files.some(file => !attachmentExtensions.some(extension => file.name.toLowerCase().endsWith(extension)))) {
+      setError('Choose PDF, Word (.docx), TXT, Markdown, PNG or JPG files.'); return;
+    }
+    const problem = attachmentTooLarge([...saved.map(document => document.bytes), ...next.map(file => file.size)], tier);
+    if (problem) { setError(problem); return; }
+    setUploads(next); setError('');
+  }
+
   async function send(text: string) {
-    const content = text.trim();
-    if (!content || running) return;
+    const content = text.trim() || (uploads.length && !revisionMode
+      ? images === attachmentCount ? 'Describe the attached images.' : 'Summarize the attachments.' : '');
+    if (!content || running || !canSend || attachmentError || (searchOn && !keywords.trim())) return;
     const abort = new AbortController();
     controller.current = abort;
-    setRunning(true); setPartial(''); setError(''); setStage(searchOn ? 'Searching public sources…' : 'Preparing a reply…');
+    setRunning(true); setPartial(''); setError('');
+    setStage(uploads.length ? 'Reading attachments…' : searchOn ? 'Searching public sources…' : 'Preparing a reply…');
     let discovered = id;
     let accepted = false;
     let working = [...messages];
     try {
-      const response = await fetch(apiPath + 'chat', {
-        method: 'POST', signal: abort.signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: crypto.randomUUID(), thread: id || undefined, tier, prompt: content,
-          publicSearch: searchOn ? keywords : undefined }),
-      });
+      const payload = JSON.stringify({ id: crypto.randomUUID(), thread: id || undefined, tier, prompt: content,
+        publicSearch: searchOn ? keywords : undefined, documentIds: saved.map(document => document.id), revise: revisionMode });
+      const form = new FormData();
+      form.set('request', payload);
+      for (const file of uploads) form.append('files', file);
+      const response = await fetch(apiPath + 'chat', { method: 'POST', signal: abort.signal,
+        headers: uploads.length ? { 'X-Ask-Me-Tier': tier } : { 'Content-Type': 'application/json' },
+        body: uploads.length ? form : payload });
       if (!response.ok) {
         const data = await response.json();
         throw Error(data.error ?? 'The request could not be sent.');
@@ -96,7 +127,7 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
               accepted = true;
               working = [...working, event.message];
               setSnapshot({ id: discovered, messages: working });
-              setPrompt('');
+              setPrompt(''); setUploads([]); setSelection(null); setRevise(false); setStage('Preparing a reply…');
               break;
             case 'stage': setStage(event.text); break;
             case 'delta': assembled += event.text; setPartial(assembled); break;
@@ -131,9 +162,6 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
     try { await api('threads/' + id, { archived: !thread.value?.conversation.archived }); threads.reload(); openThread(); }
     catch (error) { setError(messageOf(error)); }
   }
-  const lastQuestion = [...messages].reverse().find(m => m.role === 'user');
-  const canSend = limits.value?.modelService !== false && user.models.includes(tier);
-
   return <div className={'chat-layout ' + (!sidebar ? 'sidebar-closed' : '')}>
     {sidebar && <aside className="chat-sidebar" aria-label="Conversation history">
       <div className="sidebar-top"><button className="outline full" onClick={() => openThread()} disabled={running}><Plus size={17} /> New conversation</button>
@@ -179,9 +207,24 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
         {(messages.length > 0 || running) && <div className="messages">
           {messages.map(item => <article key={item.id} className={'message ' + item.role}>
             <div className="message-label">{item.role === 'user' ? 'You' : 'Ask Me'}{item.tier && item.role === 'assistant' && <small>{tierNames[item.tier]}</small>}</div>
-            {item.role === 'user' ? <p className="user-text">{item.content}</p>
+            {item.role === 'user' ? <>
+              {!!item.documents?.length && <div className="attachment-list" aria-label="Attached documents">
+                {item.documents.map(document => <a className={'attachment' + (document.kind === 'image' ? ' image-attachment' : '')}
+                  key={document.id} href={apiPath + 'documents/' + document.id} target="_blank" rel="noreferrer"
+                  title={document.kind === 'image' ? 'View image' : 'View extracted text'}>
+                  {document.kind === 'image' ? <img src={apiPath + 'documents/' + document.id} alt="" loading="lazy" /> : <FileText size={15} />}
+                  <span>{document.name}</span>
+                </a>)}
+                {!running && <button className="quiet" type="button" onClick={() => { setUploads([]); setSelection(item.documents ?? []); setRevise(false); }}>Use again</button>}
+              </div>}
+              <p className="user-text">{item.content}</p>
+              {item.document_excerpts && <small className="document-coverage">The reply uses selected excerpts from the attached files.</small>}
+            </>
               : <><Document text={item.content || (item.completion === 'failed' ? 'The reply could not be completed.' : 'Generation stopped.')} /><SourceList sources={item.sources} />
                 {item.completion !== 'complete' && item.content && <p className="muted">Partial reply</p>}
+                {item.revision_name && id && <a className="document-download" href={apiPath + 'threads/' + id + '/' + item.id} download={item.revision_name}>
+                  <Download size={16} /> Download revised Word document
+                </a>}
                 {item.content && <button className="icon-button copy-button" title="Copy answer" onClick={async () => {
                   try { await navigator.clipboard.writeText(item.content); setCopied(item.id); } catch { setError('Copy is unavailable in this browser.'); }
                 }}>{copied === item.id ? <Check size={15} /> : <Clipboard size={15} />}</button>}</>}
@@ -195,20 +238,42 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
       </div>
       <div className="composer-area">
         {!canSend && <p className="limit-banner">Model service is paused or unavailable for this account. Your history is available.</p>}
-        <ErrorLine text={error} />
-        {lastQuestion && !running && canSend && <button className="quiet retry-button" onClick={() => send(lastQuestion.content)}><RotateCcw size={14} /> Ask again</button>}
+        <ErrorLine text={error || attachmentError} />
+        {lastQuestion && !lastQuestion.documents?.length && !attachmentCount && !running && canSend && <button className="quiet retry-button" onClick={() => send(lastQuestion.content)}><RotateCcw size={14} /> Ask again</button>}
         <form className="composer" onSubmit={e => { e.preventDefault(); void send(prompt); }}>
-          <textarea aria-label="Ask a question" placeholder={id ? 'Continue the conversation…' : 'Ask a question…'} value={prompt} onChange={e => setPrompt(e.target.value)} rows={2} maxLength={6000}
+          {!!attachmentCount && <div className="attachment-list composer-attachments" aria-label="Documents for this question">
+            {saved.map(document => <span className="attachment" key={document.id}>
+              {document.kind === 'image' ? <ImageIcon size={15} /> : <FileText size={15} />}<span>{document.name}</span>
+              <button type="button" disabled={running} aria-label={'Remove ' + document.name} onClick={() => setSelection(saved.filter(item => item.id !== document.id))}><X size={14} /></button>
+            </span>)}
+            {uploads.map((file, index) => <span className="attachment" key={index}>
+              {isImageAttachment(file.name) ? <ImageIcon size={15} /> : <FileText size={15} />}<span>{file.name}</span>
+              <button type="button" disabled={running} aria-label={'Remove ' + file.name} onClick={() => setUploads(uploads.filter((_, i) => i !== index))}><X size={14} /></button>
+            </span>)}
+          </div>}
+          <textarea aria-label="Ask a question" placeholder={revisionMode ? 'What would you like revised?' :
+            attachmentCount ? 'Ask about your attachments…' : id ? 'Continue the conversation…' : 'Ask a question…'} value={prompt} onChange={e => setPrompt(e.target.value)} rows={2} maxLength={6000}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
           {searchOn && <label className="keyword-input">Public search terms<input value={keywords} onChange={e => setKeywords(e.target.value)} placeholder="What would you like to look up?" maxLength={180} required /></label>}
           <div className="composer-controls">
-            <div>{user.web && <button className={'chip ' + (searchOn ? 'active' : '')} type="button" onClick={() => setSearchOn(!searchOn)} aria-pressed={searchOn}>
-              <Globe2 size={15} /> Web search</button>}</div>
+            <div className="composer-tools">
+              <input hidden ref={fileInput} type="file" aria-label="Choose documents" multiple accept={attachmentExtensions.join(',')}
+                onChange={e => { addFiles(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''; }} />
+              <button className="chip" type="button" disabled={running || !canSend || attachmentCount >= attachmentLimit}
+                title={`PDF, DOCX, TXT, Markdown, PNG or JPG · ${limit.file} MB each · ${limit.total} MB total`}
+                onClick={() => fileInput.current?.click()}>
+                <Paperclip size={15} /> Attach files
+              </button>
+              {canRevise && <button type="button" className={'chip ' + (revisionMode ? 'active' : '')}
+                disabled={running} aria-pressed={revisionMode} onClick={() => setRevise(!revisionMode)}><Pencil size={14} /> Revise as Word</button>}
+              {user.web && <button className={'chip ' + (searchOn ? 'active' : '')} type="button" disabled={running} onClick={() => setSearchOn(!searchOn)} aria-pressed={searchOn}>
+                <Globe2 size={15} /> Web search</button>}
+            </div>
             {running ? <button className="send" type="button" aria-label="Stop generating" onClick={() => controller.current?.abort()}><Square size={17} /></button>
-              : <button className="send" aria-label="Send question" disabled={!canSend || !prompt.trim() || (searchOn && !keywords.trim())}><ArrowUp size={20} /></button>}
+              : <button className="send" aria-label="Send question" disabled={!canSend || !!attachmentError || (!prompt.trim() && (!uploads.length || revisionMode)) || (searchOn && !keywords.trim())}><ArrowUp size={20} /></button>}
           </div>
         </form>
-        <p className="composer-note">Replies are generated by AI.</p>
+        <p className="composer-note">{tierNames[tier]} attachments: {limit.file} MB per file · {limit.total} MB total · AI-generated replies</p>
       </div>
     </main>
   </div>;

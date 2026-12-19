@@ -3,7 +3,7 @@ import { z } from 'zod';
 import * as admin from '../../../../lib/admin';
 import * as auth from '../../../../lib/auth';
 import { budgetView, currentGrant, totals } from '../../../../lib/budget';
-import { answer, changeThread, chatInput, conversationInput, listThreads, threadFor } from '../../../../lib/chat';
+import { answer, changeThread, chatInput, conversationInput, documentFor, listThreads, revisionFor, threadFor } from '../../../../lib/chat';
 import { equal } from '../../../../lib/crypto';
 import { runDb } from '../../../../lib/db';
 import { emailAvailable, env, liveIsConfigured } from '../../../../lib/env';
@@ -41,7 +41,20 @@ async function show(request: Request, path: string[]) {
   if (section === 'threads') {
     const profile = await auth.activeProfile(request);
     if (!operation) return json(await listThreads(profile));
+    if (id) {
+      const revision = await revisionFor(profile, idInput.parse(operation), idInput.parse(id));
+      const { wordDownload } = await import('../../../../lib/word-export');
+      return wordDownload(revision.content, revision.revision_name);
+    }
     return json(await threadFor(profile, idInput.parse(operation)));
+  }
+  if (section === 'documents' && operation && !id) {
+    const profile = await auth.activeProfile(request);
+    const document = await documentFor(profile, idInput.parse(operation));
+    return new Response(document.image_data ? new Uint8Array(document.image_data) : document.content, { headers: {
+      'Content-Type': document.image_data ? 'image/jpeg' : 'text/plain; charset=utf-8',
+      'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+    } });
   }
   if (section === 'limits') {
     const actor = await auth.activeProfile(request);
@@ -134,7 +147,16 @@ async function perform(request: Request, path: string[]) {
   }
   if (section === 'chat') {
     const actor = await auth.activeProfile(request);
-    const response = await answer(request, actor, await body(request, chatInput));
+    let response: Response;
+    if (request.headers.get('content-type')?.toLowerCase().startsWith('multipart/form-data;')) {
+      const tier = z.enum(tiers).parse(request.headers.get('x-ask-me-tier'));
+      if (!effectivePolicy(actor.category, actor.policy).models.includes(tier)) throw new Fault(403, 'This model is not enabled for your account.');
+      await auth.throttle('document-uploads:' + actor.id, 24, 60);
+      await auth.throttle('document-uploads-total', 160, 60);
+      const { readAttachments } = await import('../../../../lib/documents');
+      const { options, documents } = await readAttachments(request, chatInput, tier);
+      response = await answer(request, actor, options, documents);
+    } else response = await answer(request, actor, await body(request, chatInput));
     notifyAfter();
     return response;
   }

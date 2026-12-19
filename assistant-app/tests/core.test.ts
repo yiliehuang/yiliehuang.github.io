@@ -70,6 +70,8 @@ test('ordinary project questions do not acquire spurious paper citations', async
   const sources = await runDb(db => library(db, 'What should I bring to my first project meeting?'));
   assert.equal(sources.length, 0);
   assert.ok((await runDb(db => library(db, 'Explain adaptive diffusion sampling'))).length > 0);
+  assert.deepEqual(await runDb(db => library(db, 'Describe this image.', true)), []);
+  assert.ok((await runDb(db => library(db, 'Cite sources for adaptive diffusion sampling.', true))).length > 0);
 });
 
 test('Research and Standard use Sol at their own efforts, and Deep Research keeps Astra Max', async () => {

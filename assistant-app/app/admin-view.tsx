@@ -235,6 +235,7 @@ function ConversationIndex({ id, navigate }: { id: string; navigate: Destination
       <div className="admin-messages">{detail.value.messages.map(message => <article className={'message ' + message.role} key={message.id}>
         <div className="message-label">{message.role === 'user' ? detail.value!.conversation.name : 'Ask Me'} <small>{formatDate(message.created_at, true)}{message.tier && ' · ' + tierNames[message.tier]}</small></div>
         <Document text={message.content || 'No reply text was recorded.'} /><SourceList sources={message.sources} />
+        {!!message.documents?.length && <small className="document-coverage">Attachments: {message.documents.map(document => document.name).join(', ')}</small>}
       </article>)}</div>
       {detail.value.executions.length > 0 && <section className="record-group"><h2>Conversation usage</h2><div className="data-list">
         {detail.value.executions.map((row, index) => <div className="record-row" key={index}><div className="record-text">

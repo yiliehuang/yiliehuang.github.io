@@ -11,6 +11,8 @@ RUN pnpm library && pnpm build
 
 FROM node:24-bookworm-slim
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=10000 ACADEMIC_MODE=live
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --chown=node:node --from=builder /repo/assistant-app/package.json /repo/assistant-app/next.config.ts ./
 COPY --chown=node:node --from=builder /repo/assistant-app/node_modules ./node_modules

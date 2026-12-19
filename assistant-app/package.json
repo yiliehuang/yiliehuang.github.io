@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "packageManager": "pnpm@11.25.0",
-  "engines": { "node": ">=22.15" },
+  "engines": {
+    "node": ">=22.15"
+  },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 4310",
     "demo": "node scripts/demo.mjs",
@@ -17,6 +19,7 @@
   "dependencies": {
     "@electric-sql/pglite": "^0.3.14",
     "@supabase/supabase-js": "^2.99.0",
+    "docx": "^9.17.0",
     "katex": "0.19.1",
     "lucide-react": "^0.577.0",
     "next": "16.5.2",
@@ -27,6 +30,9 @@
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
+    "saxes": "^6.0.0",
+    "sharp": "^0.35.6",
+    "yauzl": "^3.4.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
@@ -34,6 +40,7 @@
     "@types/pg": "^8.18.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/yauzl": "^3.4.0",
     "playwright-core": "^1.59.0",
     "tsx": "^4.21.0",
     "typescript": "~5.9.3"

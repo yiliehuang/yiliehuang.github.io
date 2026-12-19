@@ -3,7 +3,7 @@ import type { NextConfig } from 'next';
 const settings: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
-  serverExternalPackages: ['pg', '@electric-sql/pglite'],
+  serverExternalPackages: ['pg', '@electric-sql/pglite', 'sharp'],
   async headers() {
     return [{
       source: '/:path*',

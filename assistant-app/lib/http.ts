@@ -9,8 +9,7 @@ export const idInput = z.string().uuid();
 export const passwordInput = z.string().min(12).refine(value => Buffer.byteLength(value, 'utf8') <= 72, 'Password must be at most 72 bytes.');
 export const tokenInput = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
-export async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
-  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) throw new Fault(415, 'JSON required.');
+export async function requestBytes(request: Request, limit: number): Promise<Uint8Array<ArrayBuffer>> {
   const reader = request.body?.getReader();
   if (!reader) throw new Fault(400, 'Request body required.');
   const buffers: Uint8Array[] = [];
@@ -20,19 +19,30 @@ export async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T
       const next = await reader.read();
       if (next.done) break;
       size += next.value.byteLength;
-      if (size > 64 * 1024) {
+      if (size > limit) {
         await reader.cancel().catch(() => {});
         throw new Fault(413, 'Request is too large.');
       }
       buffers.push(next.value);
     }
-    const parsed = schema.safeParse(JSON.parse(Buffer.concat(buffers).toString('utf8')));
+    return Buffer.concat(buffers, size);
+  } finally {
+    reader.releaseLock();
+  }
+}
+export function parseJson<T>(value: string, schema: z.ZodType<T>): T {
+  try {
+    const parsed = schema.safeParse(JSON.parse(value));
     if (parsed.success) return parsed.data;
     throw new Fault(400, parsed.error.issues[0]?.message ?? 'Invalid input.');
   } catch (error) {
     if (error instanceof Fault) throw error;
     throw new Fault(400, 'Invalid JSON.');
   }
+}
+export async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) throw new Fault(415, 'JSON required.');
+  return parseJson(new TextDecoder().decode(await requestBytes(request, 64 * 1024)), schema);
 }
 export function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });

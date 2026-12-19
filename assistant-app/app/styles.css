@@ -168,6 +168,22 @@ input[readonly], select:disabled { background: #f2f6fa; }
 .composer textarea:focus { outline: none; }
 .composer:focus-within { border-color: #6590bd; }
 .composer-controls { display: flex; align-items: center; justify-content: space-between; padding-top: 4px; }
+.composer-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.composer-controls > .send { flex-shrink: 0; margin-left: 8px; }
+.attachment-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0 0 8px; }
+.composer-attachments { margin: 0 0 5px; padding: 1px 4px 0; }
+.attachment { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 8px; color: var(--accent-strong); background: var(--wash); border: 1px solid var(--border); border-radius: 7px; font-size: 12px; }
+.attachment > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment > svg, .attachment > button { flex-shrink: 0; }
+.attachment > button { background: transparent; border: 0; min-height: 0; padding: 1px; color: inherit; }
+a.attachment { text-decoration: none; }
+a.attachment:hover { border-color: #6590bd; }
+.image-attachment { flex-direction: column; align-items: flex-start; max-width: 165px; }
+.image-attachment img { display: block; max-width: 100%; max-height: 125px; object-fit: contain; border-radius: 4px; }
+.image-attachment span { max-width: 100%; }
+.document-coverage { color: var(--muted); display: block; margin-top: 5px; }
+.document-download { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-strong); padding: 6px 9px; margin: 5px 8px 5px 0; border: 1px solid var(--border); border-radius: 7px; font-size: 13px; text-decoration: none; }
+.document-download:hover { background: var(--wash); }
 .keyword-input { padding: 4px 4px 8px; }
 .send { display: grid; place-items: center; width: 37px; height: 37px; color: #fff; background: var(--accent-strong); border: 1px solid transparent; border-radius: 8px; }
 .composer-note { font-size: 11px; color: var(--soft); text-align: center; margin: 6px 0 0; }

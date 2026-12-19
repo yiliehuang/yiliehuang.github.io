@@ -43,19 +43,22 @@ export async function sourceCatalog(db: Db) {
   }));
 }
 export function knownSource(id: string) { return publications.some(source => source.id === id); }
-export async function library(db: Db, query: string) {
+export async function library(db: Db, query: string, focusOnAttachments = false) {
+  const owner = aboutOwner(query);
+  const asksForSources = /\b(cite|citations?|references?|sources?|literature|arxiv|doi)\b|引用|参考文献|来源/i.test(query);
+  if (focusOnAttachments && !owner && !asksForSources) return [];
   const words = terms(query);
   const exclusions = new Set((await db.query<{ source_id: string }>('select source_id from academic.source_controls where not enabled')).map(row => row.source_id));
   const titles = publications.filter(item => !exclusions.has(item.id)).map(item => ({ ...item, score: 3 * match(item.title, words) + match(item.note, words) }));
   const topicInTitle = titles.some(item => item.pdf && terms(item.title.replace(/[-–]/g, ' ')).some(word => words.includes(word)));
   const asksForLiterature = /\b(papers?|publications?|preprints?|theorem|lemma|arxiv|doi|derivation)\b|论文|文献|定理|引理|推导/i.test(query);
-  if (!aboutOwner(query) && !topicInTitle && !asksForLiterature) return [];
+  if (!owner && !topicInTitle && !asksForLiterature) return [];
   const docs = new Map(titles.map(item => [item.id, item]));
   const sorted = loadLibrary().map(p => ({ ...p, score: match(p.text, words) + (docs.get(p.id)?.score ?? 0) / 2 }))
     .filter(p => p.score > 0).sort((a, b) => b.score - a.score);
   const evidence: { source: Source; text: string }[] = [];
   const home = docs.get('home');
-  if (aboutOwner(query) && home) {
+  if (owner && home) {
     evidence.push({ source: { title: home.title, url: home.url, kind: 'publication' }, text: home.note });
   }
   const seen = new Set<string>();
