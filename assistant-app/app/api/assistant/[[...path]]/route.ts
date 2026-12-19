@@ -2,7 +2,7 @@ import { after } from 'next/server';
 import { z } from 'zod';
 import * as admin from '../../../../lib/admin';
 import * as auth from '../../../../lib/auth';
-import { budgetView, currentGrant, reconcileCosts, totals } from '../../../../lib/budget';
+import { budgetView, currentGrant, totals } from '../../../../lib/budget';
 import { answer, changeThread, chatInput, conversationInput, listThreads, threadFor } from '../../../../lib/chat';
 import { equal } from '../../../../lib/crypto';
 import { runDb } from '../../../../lib/db';
@@ -92,7 +92,6 @@ async function perform(request: Request, path: string[]) {
     if (env.demo || env.jobSecret.length < 32 || !equal(env.jobSecret, token)) throw new Fault(403, 'Job authentication failed.');
     after(async () => {
       try {
-        await reconcileCosts();
         await checkYesterday();
         await housekeeping();
       } finally {

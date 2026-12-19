@@ -16,27 +16,18 @@ select cron.schedule(
     origin text;
     job_secret text;
     result integer;
-    half_hour boolean := extract(minute from utc_now)::int % 30 = 0;
     daily_check boolean := date_trunc('minute', utc_now) = date_trunc('day', utc_now);
-    credit_check_due boolean;
   begin
-    -- Retry a missed check before a cold host can go idle again.
-    select exists (select 1 from academic.grants where now() >= starts_at and now() < ends_at
-      and ((halt_reason is null and reconciled_at <= now() - interval '6 hours')
-        or (halt_reason = 'The organization cost check could not be verified.'
-          and reconciled_at <= now() - interval '30 minutes')))
-      into credit_check_due;
-
-    -- Run the daily check at 08:00 Hong Kong time and retry other due work
-    -- every half hour. A healthy, quiet site needs no other wake-ups.
-    if not (daily_check or credit_check_due or (half_hour and (
-      exists (select 1 from academic.outbox where sent_at is null
+    -- Wake the host for the 08:00 Hong Kong check or to retry due mail or reports.
+    -- The independent cost reconciliation job never calls the web host.
+    if not daily_check
+      and not exists (select 1 from academic.outbox where sent_at is null
           and available_at <= now() and attempts < 3 and (expires_at is null or expires_at > now()))
-      or (extract(hour from utc_now) < 16 and exists (
+      and not (extract(hour from utc_now) < 16 and exists (
           select 1 from academic.messages where created_at >= (yesterday::timestamp at time zone 'Asia/Hong_Kong')
             and created_at < ((yesterday+1)::timestamp at time zone 'Asia/Hong_Kong') and content <> ''
         ) and not exists (select 1 from academic.reports where day_key = yesterday and state = 'ready'))
-    ))) then
+    then
       return;
     end if;
 

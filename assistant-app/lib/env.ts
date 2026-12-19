@@ -19,7 +19,6 @@ export const env = {
   supabaseSecret: process.env.SUPABASE_SECRET_KEY ?? '',
   giftOnly: process.env.ACADEMIC_CREDIT_ONLY === 'confirmed',
   openai: process.env.OPENAI_API_KEY ?? '',
-  costs: process.env.OPENAI_COSTS_ADMIN_KEY ?? '',
   mailEnabled: process.env.ACADEMIC_MAIL_ENABLED === 'confirmed',
   mailKey: process.env.BREVO_API_KEY ?? '',
   mailFrom: process.env.ACADEMIC_MAIL_FROM ?? '',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setModelServicePaused } from '../lib/admin';
 import { activeProfile, decideApplication, login, logout, setPassword, startApplication, verifyApplication } from '../lib/auth';
-import { budgetView, checkHold, currentGrant, haltGrant, modelFor, notifyThresholds, reconcileCosts, reserve, settle, tokensCost, totals } from '../lib/budget';
+import { budgetView, checkHold, currentGrant, haltGrant, modelFor, notifyThresholds, reserve, settle, tokensCost, totals } from '../lib/budget';
 import { answer, threadFor } from '../lib/chat';
 import { readMember, removePreviewExamples, runDb } from '../lib/db';
 import { env } from '../lib/env';
@@ -222,36 +222,25 @@ test('the owner can pause new chat, search and summary calls independently of gr
   }
 });
 
-test('an unverified balance blocks new and reserved work until a complete cost check succeeds', async t => {
+test('a stale balance blocks new and reserved work until the ledger is verified again', async () => {
   const grant = (await runDb(db => currentGrant(db)))!;
   const settings = { ...env };
   const book = () => runDb(async db => reserve(db, { id: randomUUID(), purpose: 'report', tier: 'quick',
     model: await modelFor(db, 'quick'), inputUpper: 800, useSearch: false }));
   const held = await book();
-  let response = new Response(null, { status: 503 });
-  t.mock.method(globalThis, 'fetch', async () => response.clone());
   try {
-    Object.assign(env, { demo: false, giftOnly: true, db: 'test', openai: 'test', costs: 'test',
+    Object.assign(env, { demo: false, giftOnly: true, db: 'test', openai: 'test',
       supabaseUrl: 'https://auth.example', supabasePublic: 'test', supabaseSecret: 'test', origin: 'https://assistant.example' });
     await runDb(db => db.query("update academic.grants set reconciled_at=now()-interval '25 hours' where id=$1", [grant.id]));
     assert.equal((await runDb(budgetView)).enabled, false);
     await assert.rejects(book(), /balance is verified/);
     await assert.rejects(checkHold(held), /paused/);
-    await reconcileCosts();
-    assert.match((await runDb(db => currentGrant(db)))!.halt_reason!, /could not be verified/);
-    response = Response.json({ data: [], has_more: true, next_page: null });
-    await reconcileCosts();
-    assert.equal((await runDb(budgetView)).enabled, false);
-    response = Response.json({ data: [], has_more: false });
-    await reconcileCosts();
+    await runDb(db => db.query('update academic.grants set reconciled_at=now() where id=$1', [grant.id]));
     assert.equal((await runDb(budgetView)).enabled, true);
     await checkHold(held);
-    response = new Response(null, { status: 503 });
-    await reconcileCosts();
     await runDb(db => haltGrant(db, grant.id, 'Provider charge requires review.'));
-    response = Response.json({ data: [], has_more: false });
-    await reconcileCosts();
-    assert.equal((await runDb(db => currentGrant(db)))?.halt_reason, 'Provider charge requires review.');
+    assert.equal((await runDb(budgetView)).enabled, false);
+    await assert.rejects(checkHold(held), /paused/);
   } finally {
     Object.assign(env, settings);
     await runDb(async db => {
