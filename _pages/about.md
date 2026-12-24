@@ -33,9 +33,9 @@ My current research focuses on three closely connected directions:
 
 My work combines theoretical analysis with empirical validation, with the goal of developing reliable learning-based methods for complex stochastic systems.
 
-## Prospective Students
+## Research Opportunities
 
-I am looking for self-motivated Ph.D. students and research assistants interested in reinforcement learning, diffusion models for generative AI, stochastic control, and financial engineering. A strong mathematical background is preferred. Interested applicants are welcome to email me with a CV, transcript, and a brief description of research interests.
+I am particularly interested in hearing from prospective postdoctoral researchers with a strong record of original research in reinforcement learning, diffusion models for generative AI, stochastic control, or financial engineering. I also welcome inquiries from prospective Ph.D. students and research assistants with a strong mathematical background and interests in these areas. Please email me your CV and a brief description of your research interests. Ph.D. and research assistant applicants should also include a transcript.
 
 ## Research Support
 
