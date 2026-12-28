@@ -6,13 +6,13 @@ import { Fault, idInput } from './http';
 import { budgetView, checkHold, currentGrant, haltGrant, measureInput, modelFor, reserve, settle, type Usage } from './budget';
 import { aboutOwner, library } from './library';
 import { chatInstructions, complete, countImageInput, definitelyUnbilled, mergeUsage, ProviderRejection, type ImagePart, type Turn, webSearch, zeroUsage } from './model';
-import { attachmentLimit, attachmentTooLarge, effectivePolicy, type ChatDocument, type Conversation, type Message, type Profile, type Source, tiers } from './shared';
+import { attachmentCountLimit, attachmentTooLarge, maxAttachmentLimit, effectivePolicy, type ChatDocument, type Conversation, type Message, type Profile, type Source, tiers } from './shared';
 
 export const chatInput = z.object({
   id: idInput, thread: idInput.optional(), tier: z.enum(tiers),
   prompt: z.string().trim().min(1).max(6000).refine(t => Buffer.byteLength(t) <= 7200, 'The prompt is too long.'),
   publicSearch: z.string().trim().max(180).optional(),
-  documentIds: z.array(idInput).max(attachmentLimit).refine(ids => new Set(ids).size === ids.length).optional(),
+  documentIds: z.array(idInput).max(maxAttachmentLimit).refine(ids => new Set(ids).size === ids.length).optional(),
   revise: z.boolean().optional(),
 });
 export const conversationInput = z.object({
@@ -111,10 +111,11 @@ export async function answer(request: Request, profile: Profile, data: z.infer<t
   const permitted = effectivePolicy(profile.category, profile.policy);
   if (!permitted.models.includes(data.tier) || (search && !permitted.web)) throw new Fault(403, 'This option is not enabled for your account.');
   const earlier = data.thread ? (await threadFor(profile, data.thread)).messages : [];
+  const maxFiles = attachmentCountLimit(profile.category);
   const prepared = await runDb(async db => {
     const model = await modelFor(db, data.tier);
     const reuse = data.documentIds ?? [];
-    if (reuse.length + uploaded.length > attachmentLimit) throw new Fault(400, 'Use up to three documents per question.');
+    if (reuse.length + uploaded.length > maxFiles) throw new Fault(413, 'Your account allows up to ' + maxFiles + ' files per question.');
     const saved = reuse.length ? await db.query<Attachment>(`
       select d.id,d.name,d.content,d.image_data,coalesce(d.upload_bytes,octet_length(d.content)) upload_bytes
       from academic.chat_documents d join academic.messages m on m.id=d.message_id
@@ -122,7 +123,7 @@ export async function answer(request: Request, profile: Profile, data: z.infer<t
       order by array_position($1::uuid[],d.id)`, [reuse, data.thread ?? null, profile.id]) : [];
     if (saved.length !== reuse.length) throw new Fault(404, 'An attached document is unavailable in this conversation.');
     const attachments = [...saved, ...uploaded];
-    const limitError = attachmentTooLarge(attachments.map(file => file.upload_bytes), data.tier);
+    const limitError = attachmentTooLarge(attachments.map(file => file.upload_bytes), data.tier, maxFiles);
     if (limitError) throw new Fault(413, limitError + ' Remove a file or choose a higher tier if available.');
     const images = attachments.filter(file => file.image_data !== null);
     const documents = attachments.filter(file => file.image_data === null);
@@ -165,7 +166,7 @@ export async function answer(request: Request, profile: Profile, data: z.infer<t
       thread = created.id;
     }
     const booking = await reserve(db, { id: data.id, profile, purpose: 'chat', tier: data.tier,
-      conversation: thread, model, inputUpper, useSearch: Boolean(search) });
+      conversation: thread, model, inputUpper, useSearch: Boolean(search), attachments: metadata.length });
     const [message] = await db.query<Message>(`insert into academic.messages (conversation_id,owner_id,role,content,tier,document_ids,document_excerpts)
       values ($1,$2,'user',$3,$4,$5,$6) returning id,role,content,tier,sources,completion,created_at,document_excerpts`,
       [thread, profile.id, data.prompt, data.tier, metadata.map(file => file.id), context.excerpts]);

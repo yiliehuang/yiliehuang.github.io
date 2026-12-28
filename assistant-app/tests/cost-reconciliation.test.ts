@@ -54,6 +54,8 @@ test('the database retries and recovers cost checks with the web host offline', 
       $$;
     `);
     await db.exec(await sql('001-assistant.sql'));
+    await db.exec(`insert into academic.profiles(auth_id,email,name,category,state)
+      values(gen_random_uuid(),'owner@example.invalid','Owner','collaborator','active')`);
     const migration = (await sql('003-cost-reconciliation.sql'))
       .replace(/^create extension if not exists (pg_cron|http with schema extensions);\n/gm, '');
     await db.exec(migration);
@@ -62,6 +64,12 @@ test('the database retries and recovers cost checks with the web host offline', 
     const [{ access }] = (await db.query<{ access: boolean }>(
       "select has_function_privilege('academic_service','academic.reconcile_api_costs(boolean)','EXECUTE') as access")).rows;
     assert.equal(access, false);
+    const privileges = await db.query(`select
+      has_function_privilege('academic_service','academic.recover_cost_check()','execute') as recovery,
+      has_function_privilege('anon','academic.recover_cost_check()','execute') as visitor,
+      has_function_privilege('academic_service',
+        'academic.record_verified_renewal(timestamptz,timestamptz,bigint,bigint,boolean)','execute') as renewal`);
+    assert.deepEqual(privileges.rows[0], { recovery: true, visitor: false, renewal: false });
 
     const [grant] = (await db.query<{ id: string; reconciled_at: Date }>(`
       insert into academic.grants (starts_at, ends_at, grant_micro, reconciled_at)
@@ -83,6 +91,13 @@ test('the database retries and recovers cost checks with the web host offline', 
     assert.equal((await state()).halt_reason, null);
     assert.deepEqual(await letters(), []);
 
+    const recover = 'select academic.recover_cost_check() as reconcile_api_costs';
+    assert.equal(await check(recover), 'not due');
+    await db.exec("update academic.grants set reconciled_at=now()-interval '13 hours'");
+    assert.equal(await check(recover), 'retry due');
+    assert.equal(await check(recover), 'retry later');
+    assert.equal((await state()).halt_reason, null);
+
     // PostgreSQL rolls back the mock reply consumption inside the failed check.
     await db.exec('truncate extensions.replies');
     await db.exec("update academic.grants set reconciled_at=now()-interval '25 hours'");
@@ -101,7 +116,8 @@ test('the database retries and recovers cost checks with the web host offline', 
       values (gen_random_uuid(), $1, 'chat', 'quick', current_date, 'settled', 500, 600000, 600000)`, [grant.id]);
     await reply(200, { ...page([cost(siteProject, 1)]), has_more: true, next_page: 'second page' });
     await reply(200, page([cost('proj_other', 1.5), cost(null, .25)]));
-    assert.equal(await check(), 'verified');
+    await db.exec("delete from academic.rate_events where scope='cost-recovery'");
+    assert.equal(await check(recover), 'verified');
     const confirmed = await state();
     assert.equal(confirmed.halt_reason, null);
     assert.equal(Number(confirmed.other_micro), 2150000);
@@ -117,9 +133,28 @@ test('the database retries and recovers cost checks with the web host offline', 
     assert.deepEqual(await letters(), ['Ask Me credit alert · 10% remaining', 'Ask Me credit alert · 20% remaining', 'Ask Me model service paused']);
     await db.exec("update academic.grants set halt_reason='Owner billing review'");
     assert.equal(await check(), 'owner review required');
+    assert.equal(await check(recover), 'not due');
     assert.equal((await state()).halt_reason, 'Owner billing review');
     await db.exec("update academic.grants set ends_at=now()-interval '1 hour'");
     assert.equal(await check(), 'no active grant');
+    const renew = (confirmed: boolean) => check(`select academic.record_verified_renewal(
+      (select min(ends_at) from academic.grants),now()+interval '29 days',
+      200000000,198000000,${confirmed}) as reconcile_api_costs`);
+    await assert.rejects(renew(false), /verified subscription/);
+    assert.equal(await renew(true), 'owner review required');
+    await db.exec('update academic.grants set halt_reason=null; update academic.model_service set paused=true');
+    assert.equal(await renew(true), 'manually paused');
+    await db.exec('update academic.model_service set paused=false');
+    await reply(503, {});
+    await assert.rejects(renew(true), /Renewal cost check failed/);
+    assert.equal(await check(), 'no active grant');
+    await db.exec('truncate extensions.replies');
+    await reply(200, page([cost('proj_other', 3)]));
+    assert.equal(await renew(true), 'verified');
+    assert.equal(await renew(true), 'already recorded');
+    assert.deepEqual((await db.query(`select grant_micro::int,other_micro::int from academic.grants
+      where ends_at > now()`)).rows, [{ grant_micro: 200000000, other_micro: 3000000 }]);
+    assert.equal((await db.query("select * from academic.audit where action='deployment.grant.renewal'")).rows.length, 1);
   } finally {
     await db.close();
   }

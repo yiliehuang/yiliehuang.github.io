@@ -139,7 +139,8 @@ export async function extractDocument(file: File, signal: AbortSignal, tier: Tie
   return { id, name, content, upload_bytes: file.size, image_data: null };
 }
 
-export async function readAttachments<T extends { tier: Tier }>(request: Request, schema: z.ZodType<T>, tier: Tier) {
+export async function readAttachments<T extends { tier: Tier; documentIds?: string[] }>(
+  request: Request, schema: z.ZodType<T>, tier: Tier, maxFiles: number) {
   const bytes = await requestBytes(request, attachmentLimits[tier].total * mebibyte + 64 * 1024);
   let form: FormData;
   try {
@@ -155,7 +156,10 @@ export async function readAttachments<T extends { tier: Tier }>(request: Request
   if (options.tier !== tier) throw new Fault(400, 'The upload must use the selected model tier.');
   const files = form.getAll('files');
   if (!files.every(file => typeof file !== 'string')) throw new Fault(400, 'Check the files being uploaded.');
-  const limitError = attachmentTooLarge(files.map(file => file.size), options.tier);
+  if (files.length + (options.documentIds?.length ?? 0) > maxFiles) {
+    throw new Fault(413, 'Your account allows up to ' + maxFiles + ' files per question.');
+  }
+  const limitError = attachmentTooLarge(files.map(file => file.size), tier, maxFiles);
   if (limitError) throw new Fault(413, limitError);
   const documents: Attachment[] = [];
   for (const file of files) documents.push(await extractDocument(file, request.signal, options.tier));

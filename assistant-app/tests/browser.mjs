@@ -118,6 +118,7 @@ test('local browser: registration, password-only access, editable user limits, H
     assert.equal((await publicPage.request.get(base + '/api/assistant/threads/' + project.thread)).status(), 404);
     await publicPage.getByText('HK$0.00 estimated today').waitFor();
     await publicPage.getByText('Today’s usage · simulated').waitFor();
+    await publicPage.getByText(/Up to 3 files per question/).waitFor();
     await publicPage.getByText('HK$0.00 / HK$7.80 this grant period').waitFor();
     await publicPage.getByLabel('Ask a question').fill('Explain adaptive time scheduling for diffusion sampling.');
     await publicPage.getByRole('button', { name: 'Send question' }).click();
@@ -145,6 +146,7 @@ test('local browser: registration, password-only access, editable user limits, H
     await updated.getByText('Research', { exact: true }).waitFor();
     await publicPage.reload();
     await publicPage.getByText('1 / 9 questions').waitFor();
+    await publicPage.getByText(/Up to 5 files per question/).waitFor();
     assert.equal(await publicPage.getByLabel('Model', { exact: true }).locator('option').count(), 3);
     assert.equal((await (await publicPage.request.get(base + '/api/assistant/limits')).json()).allowance.cycleMicro, 5_000_000);
     const other = await ownerContext.newPage();
@@ -153,6 +155,7 @@ test('local browser: registration, password-only access, editable user limits, H
     await signInAsOwner(other);
     await other.getByText(project.turns[1][0], { exact: true }).waitFor();
     await other.getByRole('link', { name: 'Administrator sign in', exact: true }).waitFor();
+    await other.getByText(/Up to 10 files per question/).waitFor();
     assert.equal((await other.request.get(base + '/api/assistant/threads/' + thread)).status(), 404);
     assert.equal((await other.request.get(base + '/api/assistant/threads/' + lecture.thread)).status(), 404);
     assert.equal(await other.getByLabel('Model', { exact: true }).locator('option').count(), 4);
@@ -246,6 +249,30 @@ test('local browser: registration, password-only access, editable user limits, H
     await publicPage.getByRole('link', { name: 'chart.png' }).last().scrollIntoViewIfNeeded();
     await screenshot(publicPage, 'image-attachment');
 
+    await publicPage.getByRole('button', { name: 'New conversation' }).click();
+    await publicPage.getByRole('heading', { name: 'What’s on your mind?' }).waitFor();
+    const dropFiles = count => publicPage.locator('form.composer').evaluate((composer, count) => {
+      const transfer = new DataTransfer();
+      for (let i = 1; i <= count; i++) transfer.items.add(new File(['Synthetic note ' + i], 'dropped-' + i + '.txt', { type: 'text/plain' }));
+      composer.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      composer.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    }, count);
+    await dropFiles(6);
+    await publicPage.getByRole('alert').filter({ hasText: /up to 5 files per question/ }).waitFor();
+    const tooMany = new FormData();
+    tooMany.set('request', JSON.stringify({ id: crypto.randomUUID(), tier: 'quick', prompt: 'Read these notes.' }));
+    for (let i = 1; i <= 6; i++) tooMany.append('files', new File(['Synthetic note ' + i], `extra-${i}.txt`));
+    const rejected = await publicPage.request.post(base + '/api/assistant/chat', {
+      headers: { Origin: base, 'X-Ask-Me-Tier': 'quick' }, multipart: tooMany,
+    });
+    assert.equal(rejected.status(), 413);
+    assert.match((await rejected.json()).error, /up to 5 files per question/);
+    await dropFiles(5);
+    await publicPage.getByRole('button', { name: 'Remove dropped-5.txt' }).waitFor();
+    await publicPage.getByRole('button', { name: 'Send question' }).click();
+    await publicPage.getByRole('heading', { name: 'Local preview response' }).waitFor();
+    await publicPage.getByRole('link', { name: 'dropped-5.txt' }).waitFor();
+
     await owner.getByRole('button', { name: 'Daily reports', exact: true }).click();
     await owner.getByRole('button', { name: 'Open conversation' }).first().waitFor();
     await screenshot(owner, 'daily-report');
@@ -259,9 +286,18 @@ test('local browser: registration, password-only access, editable user limits, H
     await owner.getByRole('button', { name: 'Pause Ask Me' }).click();
     await owner.getByRole('button', { name: 'Resume Ask Me' }).waitFor();
     assert.equal((await (await publicPage.request.get(base + '/api/assistant/limits')).json()).modelService, false);
+    await publicPage.reload();
+    const pausedBanner = publicPage.getByRole('status').filter({ hasText: 'The site admin has paused new replies.' });
+    await pausedBanner.waitFor();
+    await publicPage.getByLabel('Ask a question').fill('Retain my draft during recovery.');
+    assert.equal(await publicPage.getByRole('button', { name: 'Send question' }).isDisabled(), true);
     assert.equal((await publicPage.request.get(base + '/api/assistant/threads/' + thread)).status(), 200);
     await owner.getByRole('button', { name: 'Resume Ask Me' }).click();
     await owner.getByRole('button', { name: 'Pause Ask Me' }).waitFor();
+    await publicPage.evaluate(() => window.dispatchEvent(new Event('online')));
+    await pausedBanner.waitFor({ state: 'hidden' });
+    assert.equal(await publicPage.getByLabel('Ask a question').inputValue(), 'Retain my draft during recovery.');
+    assert.equal(await publicPage.getByRole('button', { name: 'Send question' }).isEnabled(), true);
     assert.equal(await owner.getByLabel('Confirmed grant amount (HK$)').inputValue(), '1560');
     await owner.getByLabel('Confirmed remaining grant (HK$)').fill('78.00');
     await owner.getByRole('checkbox', { name: /verified this is an active/ }).check();

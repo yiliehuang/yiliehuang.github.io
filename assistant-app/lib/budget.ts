@@ -1,7 +1,7 @@
 import { type Db, runDb } from './db';
 import { canCallModel, env } from './env';
 import { Fault, publicUrl } from './http';
-import { dayKey, money, type Model, type Profile, effectivePolicy, type Tier, type Totals } from './shared';
+import { attachmentCountLimit, dayKey, money, type Model, type Profile, effectivePolicy, type Tier, type Totals } from './shared';
 import { queueMail } from './mail';
 
 export type Grant = {
@@ -31,6 +31,14 @@ const costsUnavailable = 'The organization cost check could not be verified.';
 function fundingConfirmed(grant: Grant) {
   const age = Date.now() - new Date(grant.reconciled_at).getTime();
   return !grant.halt_reason && (env.demo || (age >= -60_000 && age < 24 * 3600_000));
+}
+
+// The database timer normally runs every six hours. If it misses two cycles,
+// an authenticated visit can request a check without delaying the page.
+export function needsCostCheck(grant: Grant | undefined | null) {
+  if (env.demo || !grant || !canCallModel()) return false;
+  return grant.halt_reason === costsUnavailable ||
+    (!grant.halt_reason && Date.now() - new Date(grant.reconciled_at).getTime() >= 12 * 3600_000);
 }
 
 async function ownerPaused(db: Db) {
@@ -90,6 +98,7 @@ export function measureInput(instructions: string, input: { content: string }[])
 type Reserve = {
   id: string; profile?: Profile; purpose: 'chat' | 'report'; tier: Tier; conversation?: string;
   model: Model; inputUpper: number; useSearch: boolean; outputLimit?: number;
+  attachments?: number;
 };
 
 export async function reserve(db: Db, request: Reserve): Promise<Reservation> {
@@ -110,6 +119,8 @@ export async function reserve(db: Db, request: Reserve): Promise<Reservation> {
     if (!fresh || fresh.state !== 'active') throw new Fault(403, 'This account is not active.');
     const policy = effectivePolicy(fresh.category, fresh.policy);
     if (!policy.models.includes(request.tier) || (request.useSearch && !policy.web)) throw new Fault(403, 'This option is not enabled for your account.');
+    const maxFiles = attachmentCountLimit(fresh.category);
+    if ((request.attachments ?? 0) > maxFiles) throw new Fault(413, 'Your account allows up to ' + maxFiles + ' files per question.');
     const daily = await totals(db, actor.id, currentDay);
     if (policy.questions !== null && daily.questions >= policy.questions) throw new Fault(429, 'Your daily question limit has been reached.');
     if (request.tier === 'deep' && policy.deep !== null && daily.deep >= policy.deep) throw new Fault(429, 'Your daily Deep Research limit has been reached.');
@@ -173,13 +184,23 @@ export async function checkHold(booking: Reservation) {
 export async function budgetView(db: Db) {
   const pausedByOwner = await ownerPaused(db);
   const grant = await currentGrant(db);
-  if (!grant) return { grant: null, pausedByOwner, available: 0, remaining: 0, billedMicro: 0, heldMicro: 0, enabled: false };
-  const meter = await meterFor(db, grant);
+  const meter = grant ? await meterFor(db, grant) : { billedMicro: 0, heldMicro: 0 };
+  const available = grant ? Math.max(0, spendLimit(grant) - meter.billedMicro - meter.heldMicro) : 0;
+  let disabledReason: string | null = null;
+  if (pausedByOwner) disabledReason = 'The site admin has paused new replies.';
+  else if (!canCallModel()) disabledReason = 'The site is waiting for its grant-only model setup to be confirmed.';
+  else if (!grant || new Date(grant.ends_at).getTime() - Date.now() < 8 * 60_000) {
+    disabledReason = 'Ask Me is waiting for a verified API credit grant for the current period.';
+  } else if (grant.halt_reason && grant.halt_reason !== costsUnavailable) {
+    disabledReason = 'New replies are paused while the site admin reviews API billing.';
+  } else if (!fundingConfirmed(grant)) disabledReason = 'New replies are paused while the site verifies API costs.';
+  else if (available === 0) {
+    disabledReason = meter.billedMicro >= spendLimit(grant)
+      ? 'Ask Me has reached its shared credit limit.' : 'In-progress replies have reserved the available credits. Try again shortly.';
+  }
   return {
-    grant, pausedByOwner, ...meter, remaining: Math.max(0, Number(grant.grant_micro) - meter.billedMicro),
-    available: Math.max(0, spendLimit(grant) - meter.billedMicro - meter.heldMicro),
-    enabled: !pausedByOwner && canCallModel() && fundingConfirmed(grant) && meter.billedMicro + meter.heldMicro < spendLimit(grant) &&
-      new Date(grant.ends_at).getTime() - Date.now() >= 8 * 60_000,
+    grant: grant ?? null, pausedByOwner, ...meter, available, disabledReason, enabled: disabledReason === null,
+    remaining: grant ? Math.max(0, Number(grant.grant_micro) - meter.billedMicro) : 0,
   };
 }
 

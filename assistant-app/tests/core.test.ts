@@ -211,6 +211,7 @@ test('the owner can pause new chat, search and summary calls independently of gr
     await setModelServicePaused(owner, true);
     const paused = await runDb(budgetView);
     assert.equal(paused.enabled, false);
+    assert.match(paused.disabledReason ?? '', /site admin has paused/);
     assert.equal(paused.remaining, before.remaining);
     await assert.rejects(book('chat', true), /paused/);
     await assert.rejects(book('report'), /paused/);
@@ -234,21 +235,25 @@ test('a stale balance blocks new and reserved work until the ledger is verified 
     Object.assign(env, { demo: false, giftOnly: true, db: 'test', openai: 'test',
       supabaseUrl: 'https://auth.example', supabasePublic: 'test', supabaseSecret: 'test', origin: 'https://assistant.example' });
     await runDb(db => db.query("update academic.grants set reconciled_at=now()-interval '25 hours' where id=$1", [grant.id]));
-    assert.equal((await runDb(budgetView)).enabled, false);
+    assert.match((await runDb(budgetView)).disabledReason ?? '', /verifies API costs/);
     await assert.rejects(book(), /balance is verified/);
     await assert.rejects(checkHold(held), /paused/);
     await runDb(db => db.query('update academic.grants set reconciled_at=now() where id=$1', [grant.id]));
     assert.equal((await runDb(budgetView)).enabled, true);
     await checkHold(held);
     await runDb(db => haltGrant(db, grant.id, 'Provider charge requires review.'));
-    assert.equal((await runDb(budgetView)).enabled, false);
+    assert.match((await runDb(budgetView)).disabledReason ?? '', /admin reviews API billing/);
     await assert.rejects(checkHold(held), /paused/);
+    await runDb(db => db.query("update academic.grants set starts_at=now()-interval '3 days', ends_at=now()-interval '2 days' where id=$1", [grant.id]));
+    const expired = await runDb(budgetView);
+    assert.equal(expired.enabled, false);
+    assert.match(expired.disabledReason ?? '', /verified API credit grant for the current period/);
   } finally {
     Object.assign(env, settings);
     await runDb(async db => {
       await settle(db, held, zeroUsage());
-      await db.query('update academic.grants set halt_reason=$2,reconciled_at=$3 where id=$1',
-        [grant.id, grant.halt_reason, grant.reconciled_at]);
+      await db.query('update academic.grants set halt_reason=$2,reconciled_at=$3,starts_at=$4,ends_at=$5 where id=$1',
+        [grant.id, grant.halt_reason, grant.reconciled_at, grant.starts_at, grant.ends_at]);
     });
   }
 });

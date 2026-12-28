@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Tier } from '../lib/shared';
 
 export type Session = { demo: boolean; disposable?: boolean; emailAvailable?: boolean; status: 'guest' | 'closed' | 'active'; user?: Visitor };
-export type Visitor = { name: string; email: string; owner: boolean; canOpenAdmin: boolean; models: Tier[]; defaultTier: Tier; web: boolean };
+export type Visitor = { name: string; email: string; owner: boolean; canOpenAdmin: boolean; models: Tier[]; defaultTier: Tier; web: boolean; attachmentLimit: number };
 export const apiPath = '/api/assistant/';
 export async function api<T>(route: string, value?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(apiPath + route, {
@@ -22,7 +22,7 @@ export function formatDate(value: Date | string, time = false) {
     ...(time ? { hour: 'numeric', minute: '2-digit' as const } : {}), timeZone: 'Asia/Hong_Kong' }).format(new Date(value)); }
   catch { return ''; }
 }
-export function useData<T>(route: string | null) {
+export function useData<T>(route: string | null, keepOnReload = false) {
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -31,14 +31,14 @@ export function useData<T>(route: string | null) {
     if (!route) return;
     const controller = new AbortController();
     setError('');
-    setValue(null);
+    if (!keepOnReload) setValue(null);
     api<T>(route, undefined, controller.signal).then(value => {
       if (!controller.signal.aborted) setValue(value);
     }).catch(error => {
       if (!controller.signal.aborted) setError(messageOf(error));
     });
     return () => controller.abort();
-  }, [route, revision]);
+  }, [route, revision, keepOnReload]);
   return { value, error, reload };
 }
 export type Destination = (view: string, extras?: Record<string, string>) => void;

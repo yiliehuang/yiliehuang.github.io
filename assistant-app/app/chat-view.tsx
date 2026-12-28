@@ -4,13 +4,13 @@ import { Archive, ArrowUp, Check, ChevronDown, Clipboard, Download, FileText, Gl
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, apiPath, messageOf, number, type Destination, type Visitor, useData } from './client';
 import { Document, ErrorLine, Pending, SourceList } from './common';
-import { attachmentExtensions, attachmentLimit, attachmentLimits, attachmentTooLarge, isImageAttachment, money, tierNames,
+import { attachmentExtensions, attachmentLimits, attachmentTooLarge, isImageAttachment, money, tierNames,
   type ChatDocument, type Conversation, type Message, type Tier } from '../lib/shared';
 
 type Limits = {
   daily: { questions: number; tokens: number; reservedTokens: number; deep: number; micro: number };
   allowance: { questions: number | null; tokens: number | null; deep: number | null; cycleMicro: number | null };
-  spent: number; modelService: boolean;
+  spent: number; modelService: boolean; modelServiceReason: string | null; attachmentLimit: number;
 };
 type Thread = { conversation: Conversation; messages: Message[] };
 type Event = { type: 'start'; thread: string; message: Message } | { type: 'done'; message: Message; problem?: string } |
@@ -19,7 +19,23 @@ type Event = { type: 'start'; thread: string; message: Message } | { type: 'done
 export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: string; navigate: Destination; demo: boolean }) {
   const threads = useData<Conversation[]>('threads');
   const thread = useData<Thread>(id ? 'threads/' + id : null);
-  const limits = useData<Limits>('limits');
+  const limits = useData<Limits>('limits', true);
+  const paused = limits.value?.modelService === false;
+  const reloadLimits = limits.reload;
+  useEffect(() => {
+    if (!paused && !limits.error) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) reloadLimits();
+    };
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [paused, limits.error, reloadLimits]);
   const [snapshot, setSnapshot] = useState<{ id: string; messages: Message[] }>({ id, messages: [] });
   const [prompt, setPrompt] = useState('');
   const [tier, setTier] = useState<Tier>(user.defaultTier);
@@ -38,6 +54,7 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
   const [uploads, setUploads] = useState<File[]>([]);
   const [selection, setSelection] = useState<ChatDocument[] | null>(null);
   const [revise, setRevise] = useState(false);
+  const [dropTarget, setDropTarget] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -61,8 +78,13 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
   const canRevise = attachmentCount === 1 && images === 0;
   const revisionMode = revise && canRevise;
   const limit = attachmentLimits[tier];
-  const attachmentError = attachmentTooLarge([...saved.map(document => document.bytes), ...uploads.map(file => file.size)], tier);
-  const canSend = limits.value?.modelService !== false && user.models.includes(tier);
+  const maxFiles = limits.value?.attachmentLimit ?? user.attachmentLimit;
+  const attachmentError = attachmentTooLarge([...saved.map(document => document.bytes), ...uploads.map(file => file.size)], tier, maxFiles);
+  const canSend = !paused && user.models.includes(tier);
+  const canAttach = canSend && !running && attachmentCount < maxFiles;
+  const pauseMessage = limits.value?.modelService === false
+    ? (limits.value.modelServiceReason ?? 'New replies are temporarily paused.')
+    : 'This account has no enabled model.';
   const filtered = (threads.value ?? []).filter(item => item.archived === archives && item.title.toLowerCase().includes(query.toLowerCase()));
 
   function openThread(threadId?: string) {
@@ -74,12 +96,12 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
   }
 
   function addFiles(files: File[]) {
-    if (!files.length) return;
+    if (!files.length || running || !canSend) return;
     const next = [...uploads, ...files];
     if (files.some(file => !attachmentExtensions.some(extension => file.name.toLowerCase().endsWith(extension)))) {
       setError('Choose PDF, Word (.docx), TXT, Markdown, PNG or JPG files.'); return;
     }
-    const problem = attachmentTooLarge([...saved.map(document => document.bytes), ...next.map(file => file.size)], tier);
+    const problem = attachmentTooLarge([...saved.map(document => document.bytes), ...next.map(file => file.size)], tier, maxFiles);
     if (problem) { setError(problem); return; }
     setUploads(next); setError('');
   }
@@ -237,10 +259,30 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
         </div>}
       </div>
       <div className="composer-area">
-        {!canSend && <p className="limit-banner">Model service is paused or unavailable for this account. Your history is available.</p>}
+        {!canSend && <p className="limit-banner" role="status">{pauseMessage} Your history is available.
+          {paused && <> <button type="button" className="quiet" onClick={reloadLimits}>Check again</button></>}
+          {user.canOpenAdmin && limits.value?.modelService === false && <> <a href="/admin?view=budget">View usage &amp; budget</a></>}
+        </p>}
         <ErrorLine text={error || attachmentError} />
         {lastQuestion && !lastQuestion.documents?.length && !attachmentCount && !running && canSend && <button className="quiet retry-button" onClick={() => send(lastQuestion.content)}><RotateCcw size={14} /> Ask again</button>}
-        <form className="composer" onSubmit={e => { e.preventDefault(); void send(prompt); }}>
+        <form className={'composer' + (dropTarget ? ' composer-drop-target' : '')}
+          onSubmit={e => { e.preventDefault(); void send(prompt); }}
+          onDragOver={e => {
+            if (!e.dataTransfer.types.includes('Files')) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = canAttach ? 'copy' : 'none';
+            setDropTarget(canAttach);
+          }}
+          onDragLeave={e => {
+            if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDropTarget(false);
+          }}
+          onDrop={e => {
+            setDropTarget(false);
+            if (!e.dataTransfer.files.length) return;
+            e.preventDefault();
+            addFiles(Array.from(e.dataTransfer.files));
+          }}>
+          {dropTarget && <div className="drop-hint" aria-hidden="true">Drop files to attach</div>}
           {!!attachmentCount && <div className="attachment-list composer-attachments" aria-label="Documents for this question">
             {saved.map(document => <span className="attachment" key={document.id}>
               {document.kind === 'image' ? <ImageIcon size={15} /> : <FileText size={15} />}<span>{document.name}</span>
@@ -259,7 +301,7 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
             <div className="composer-tools">
               <input hidden ref={fileInput} type="file" aria-label="Choose documents" multiple accept={attachmentExtensions.join(',')}
                 onChange={e => { addFiles(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''; }} />
-              <button className="chip" type="button" disabled={running || !canSend || attachmentCount >= attachmentLimit}
+              <button className="chip" type="button" disabled={!canAttach}
                 title={`PDF, DOCX, TXT, Markdown, PNG or JPG · ${limit.file} MB each · ${limit.total} MB total`}
                 onClick={() => fileInput.current?.click()}>
                 <Paperclip size={15} /> Attach files
@@ -273,7 +315,7 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
               : <button className="send" aria-label="Send question" disabled={!canSend || !!attachmentError || (!prompt.trim() && (!uploads.length || revisionMode)) || (searchOn && !keywords.trim())}><ArrowUp size={20} /></button>}
           </div>
         </form>
-        <p className="composer-note">{tierNames[tier]} attachments: {limit.file} MB per file · {limit.total} MB total · AI-generated replies</p>
+        <p className="composer-note">{tierNames[tier]} attachments: {limit.file} MB per file · {limit.total} MB total · Up to {maxFiles} files per question · AI-generated replies</p>
       </div>
     </main>
   </div>;

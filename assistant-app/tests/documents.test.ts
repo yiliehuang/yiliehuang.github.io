@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { documentContext } from '../lib/document-context';
 import { extractDocument, type DocumentText } from '../lib/documents';
 import { wordDownload } from '../lib/word-export';
-import { attachmentTooLarge, mebibyte } from '../lib/shared';
+import { attachmentCountLimit, attachmentTooLarge, mebibyte } from '../lib/shared';
 
 test('extracts text from a generated Word revision without opening links', async () => {
   const download = await wordDownload('# Revised notes\n\nThe **confirmed** result.\n\n- Next step', '研究-revised.docx');
@@ -74,7 +74,18 @@ test('attachment caps depend on the active model tier', () => {
   assert.equal(attachmentTooLarge([3 * mebibyte], 'standard'), '');
   assert.match(attachmentTooLarge([4 * mebibyte, 4 * mebibyte, 1], 'standard'), /8 MB per question/);
   assert.equal(attachmentTooLarge([6 * mebibyte, 6 * mebibyte], 'research'), '');
-  assert.match(attachmentTooLarge([10 * mebibyte], 'research'), /8 MB per file/);
+  assert.equal(attachmentTooLarge([12 * mebibyte], 'research'), '');
+  assert.match(attachmentTooLarge([12 * mebibyte + 1], 'research'), /12 MB per file/);
+  assert.equal(attachmentTooLarge([20 * mebibyte], 'deep'), '');
+  assert.match(attachmentTooLarge([20 * mebibyte + 1], 'deep'), /20 MB per file/);
   assert.equal(attachmentTooLarge([12 * mebibyte, 8 * mebibyte], 'deep'), '');
   assert.match(attachmentTooLarge([12 * mebibyte, 8 * mebibyte, 1], 'deep'), /20 MB per question/);
+});
+
+test('question attachment counts follow the account category', () => {
+  for (const [category, count] of [['collaborator', 10], ['phd', 5], ['course', 3], ['prospective', 3]] as const) {
+    assert.equal(attachmentCountLimit(category), count);
+    assert.equal(attachmentTooLarge(Array(count).fill(100), 'quick', count), '');
+    assert.match(attachmentTooLarge(Array(count + 1).fill(100), 'deep', count), new RegExp('up to ' + count + ' files'));
+  }
 });

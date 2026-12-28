@@ -2,7 +2,7 @@ import { after } from 'next/server';
 import { z } from 'zod';
 import * as admin from '../../../../lib/admin';
 import * as auth from '../../../../lib/auth';
-import { budgetView, currentGrant, totals } from '../../../../lib/budget';
+import { budgetView, needsCostCheck, totals } from '../../../../lib/budget';
 import { answer, changeThread, chatInput, conversationInput, documentFor, listThreads, revisionFor, threadFor } from '../../../../lib/chat';
 import { equal } from '../../../../lib/crypto';
 import { runDb } from '../../../../lib/db';
@@ -10,7 +10,7 @@ import { emailAvailable, env, liveIsConfigured } from '../../../../lib/env';
 import { body, checkHost, checkOrigin, emailInput, Fault, idInput, json, passwordInput, tokenInput } from '../../../../lib/http';
 import { deliverMail } from '../../../../lib/mail';
 import { checkYesterday, dailyReport, housekeeping, listReports, refreshReport } from '../../../../lib/reports';
-import { categories, dayKey, effectivePolicy, tiers } from '../../../../lib/shared';
+import { attachmentCountLimit, categories, dayKey, effectivePolicy, tiers } from '../../../../lib/shared';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -36,6 +36,7 @@ async function show(request: Request, path: string[]) {
       name: profile.name, email: profile.email, owner: profile.category === 'owner',
       canOpenAdmin: auth.designatedOwner(profile),
       models: policy.models, defaultTier: policy.defaultTier, web: policy.web,
+      attachmentLimit: attachmentCountLimit(profile.category),
     } });
   }
   if (section === 'threads') {
@@ -59,8 +60,14 @@ async function show(request: Request, path: string[]) {
   if (section === 'limits') {
     const actor = await auth.activeProfile(request);
     return json(await runDb(async db => {
-      const grant = await currentGrant(db);
       const budget = await budgetView(db);
+      const grant = budget.grant;
+      if (!budget.pausedByOwner && needsCostCheck(grant)) {
+        after(async () => {
+          try { await runDb(db => db.query('select academic.recover_cost_check()')); }
+          catch { console.warn('Ask Me background cost check could not run.'); }
+        });
+      }
       const allowance = effectivePolicy(actor.category, actor.policy);
       const daily = await totals(db, actor.id, dayKey());
       const cycle = grant ? await totals(db, actor.id, undefined, grant.id) : null;
@@ -70,6 +77,8 @@ async function show(request: Request, path: string[]) {
           cycleMicro: allowance.cycleMicro },
         spent: cycle?.micro ?? 0,
         modelService: budget.enabled,
+        modelServiceReason: budget.disabledReason,
+        attachmentLimit: attachmentCountLimit(actor.category),
       };
     }));
   }
@@ -154,7 +163,7 @@ async function perform(request: Request, path: string[]) {
       await auth.throttle('document-uploads:' + actor.id, 24, 60);
       await auth.throttle('document-uploads-total', 160, 60);
       const { readAttachments } = await import('../../../../lib/documents');
-      const { options, documents } = await readAttachments(request, chatInput, tier);
+      const { options, documents } = await readAttachments(request, chatInput, tier, attachmentCountLimit(actor.category));
       response = await answer(request, actor, options, documents);
     } else response = await answer(request, actor, await body(request, chatInput));
     notifyAfter();

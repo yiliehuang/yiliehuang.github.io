@@ -164,6 +164,8 @@ input[readonly], select:disabled { background: #f2f6fa; }
 .copy-button { margin-left: -7px; }
 .composer-area { width: min(100%, 845px); margin-inline: auto; padding: 8px clamp(13px, 4vw, 29px) 8px; }
 .composer { background: #fff; border: 1px solid #c4d6e9; border-radius: 11px; padding: 9px 10px 8px; box-shadow: 0 2px 8px #2c537c16; }
+.composer.composer-drop-target { border-color: var(--accent-strong); outline: 2px dashed var(--accent); outline-offset: 3px; }
+.drop-hint { padding: 4px; color: var(--accent-strong); font-size: 12px; font-weight: 600; pointer-events: none; }
 .composer textarea { display: block; border: 0; resize: vertical; min-height: 52px; max-height: 185px; padding: 5px; }
 .composer textarea:focus { outline: none; }
 .composer:focus-within { border-color: #6590bd; }

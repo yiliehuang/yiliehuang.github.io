@@ -172,6 +172,74 @@ $function$;
 revoke execute on function academic.reconcile_api_costs(boolean)
   from public, anon, authenticated, service_role, academic_service;
 
+-- A missed cron run must not strand the site. The application can request
+-- only this fixed, rate-limited check, never supply a URL or read Vault.
+create or replace function academic.recover_cost_check()
+returns text language plpgsql security definer
+set search_path = pg_catalog, pg_temp
+as $function$
+declare
+  bucket_id text := floor(extract(epoch from now()) / 600)::bigint::text || ':10';
+begin
+  if not exists (select from academic.model_service where singleton and not paused)
+    or not exists (select from academic.grants where starts_at <= now() and ends_at > now()
+      and ((halt_reason is null and reconciled_at <= now() - interval '12 hours')
+        or halt_reason='The organization cost check could not be verified.'))
+    then return 'not due'; end if;
+  if not pg_try_advisory_xact_lock(hashtextextended('ask-me-reconcile-api-costs', 0))
+    then return 'already running'; end if;
+  insert into academic.rate_events (scope, bucket, hits) values ('cost-recovery', bucket_id, 1)
+    on conflict do nothing;
+  if not found then return 'retry later'; end if;
+  return academic.reconcile_api_costs();
+end;
+$function$;
+revoke execute on function academic.recover_cost_check() from public, anon, authenticated, service_role;
+grant execute on function academic.recover_cost_check() to academic_service;
+
+-- Owner-only import of a newly observed subscription grant. Never infer a
+-- renewal from the calendar or an empty Costs response. Verify organization
+-- costs in the same transaction before the new grant can be used.
+create or replace function academic.record_verified_renewal(
+  period_start timestamptz, period_end timestamptz, amount_micro bigint,
+  remaining_micro bigint, verified_grant_only boolean
+) returns text language plpgsql
+set search_path = pg_catalog, pg_temp
+as $function$
+declare
+  previous academic.grants%rowtype;
+  new_id uuid;
+  owner_id uuid;
+  result text;
+begin
+  if verified_grant_only is not true or period_start is null or period_end is null
+    or period_start > now() or period_end <= now() or period_end - period_start > interval '32 days'
+    or amount_micro is null or amount_micro not between 1 and 200000000
+    or remaining_micro is null or remaining_micro not between 0 and amount_micro
+    then raise exception 'Check the verified subscription grant'; end if;
+  perform pg_advisory_xact_lock(8237142);
+  if not exists (select from academic.model_service where singleton and not paused for share)
+    then return 'manually paused'; end if;
+  select * into previous from academic.grants order by starts_at desc limit 1 for update;
+  if not found then return 'initial setup required'; end if;
+  if previous.ends_at > now() then return 'already recorded'; end if;
+  if previous.ends_at <> period_start or (previous.halt_reason is not null and
+      previous.halt_reason <> 'The organization cost check could not be verified.')
+    then return 'owner review required'; end if;
+  insert into academic.grants (starts_at, ends_at, grant_micro, other_micro)
+    values (period_start, period_end, amount_micro, amount_micro - remaining_micro) returning id into new_id;
+  result := academic.reconcile_api_costs(true);
+  if result <> 'verified' then raise exception 'Renewal cost check failed: %', result; end if;
+  select p.id into strict owner_id from academic.profiles p
+    join vault.decrypted_secrets v on p.email=lower(v.decrypted_secret)
+    where v.name='academic_assistant_owner_email' and p.auth_id is not null;
+  insert into academic.audit (actor,action,entity) values (owner_id,'deployment.grant.renewal',new_id::text);
+  return 'verified';
+end;
+$function$;
+revoke execute on function academic.record_verified_renewal(timestamptz,timestamptz,bigint,bigint,boolean)
+  from public, anon, authenticated, service_role, academic_service;
+
 select cron.schedule('academic-assistant-cost-reconciliation', '*/10 * * * *',
   'select academic.reconcile_api_costs()');
 
