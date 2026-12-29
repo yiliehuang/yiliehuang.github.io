@@ -1,5 +1,6 @@
 export const tiers = ['quick', 'standard', 'research', 'deep'] as const;
 export type Tier = typeof tiers[number];
+export const replyMinutes: Record<Tier, number> = { quick: 6, standard: 6, research: 30, deep: 60 };
 export const tierNames: Record<Tier, string> = {
   quick: 'Quick', standard: 'Standard', research: 'Research', deep: 'Deep Research',
 };
@@ -36,9 +37,11 @@ export type Profile = {
 export type Source = { title: string; url: string; locator?: string; kind: 'publication' | 'web' };
 export type ChatDocument = { id: string; name: string; kind: 'document' | 'image'; bytes: number };
 export const defaultAttachmentLimit = 3;
-export const maxAttachmentLimit = 10;
+const collaboratorFiles = 10;
+export const maxAttachmentLimit = 2 * collaboratorFiles;
 export function attachmentCountLimit(category: Profile['category']) {
-  if (category === 'collaborator') return maxAttachmentLimit;
+  if (category === 'owner') return maxAttachmentLimit;
+  if (category === 'collaborator') return collaboratorFiles;
   return category === 'phd' ? 5 : defaultAttachmentLimit;
 }
 export const mebibyte = 1024 * 1024;
@@ -51,8 +54,12 @@ export const attachmentLimits: Record<Tier, { file: number; total: number }> = {
 export const imageExtensions = ['.png', '.jpg', '.jpeg'] as const;
 export const attachmentExtensions = ['.pdf', '.docx', '.txt', '.md', ...imageExtensions] as const;
 export const isImageAttachment = (name: string) => imageExtensions.some(extension => name.toLowerCase().endsWith(extension));
-export function attachmentTooLarge(sizes: number[], tier: Tier, maxFiles = defaultAttachmentLimit) {
+export function attachmentSize(tier: Tier, maxFiles: number) {
   const { file, total } = attachmentLimits[tier];
+  return maxFiles === maxAttachmentLimit ? { file: file * 2, total: total * 2 } : { file, total };
+}
+export function attachmentTooLarge(sizes: number[], tier: Tier, maxFiles = defaultAttachmentLimit) {
+  const { file, total } = attachmentSize(tier, maxFiles);
   if (sizes.length > maxFiles) return 'Your account allows up to ' + maxFiles + ' files per question.';
   if (sizes.some(bytes => bytes <= 0)) return 'Empty files cannot be attached.';
   if (sizes.some(bytes => bytes > file * mebibyte)) return tierNames[tier] + ' allows up to ' + file + ' MB per file.';
@@ -79,6 +86,10 @@ const quickPolicy: Policy = {
   deep: 0, cycleMicro: 1_000_000, web: false,
 };
 
+const collaboratorPolicy = {
+  models: [...tiers], defaultTier: 'research', questions: 30,
+  tokens: 300_000, deep: 2, cycleMicro: 30_000_000, web: true,
+} satisfies Policy;
 export const defaults: Record<Category | 'owner', Policy> = {
   course: quickPolicy,
   prospective: quickPolicy,
@@ -86,18 +97,21 @@ export const defaults: Record<Category | 'owner', Policy> = {
     models: ['quick', 'standard', 'research'], defaultTier: 'standard', questions: 20,
     tokens: 200_000, deep: 0, cycleMicro: 20_000_000, web: true,
   },
-  collaborator: {
-    models: [...tiers], defaultTier: 'research', questions: 30,
-    tokens: 300_000, deep: 2, cycleMicro: 30_000_000, web: true,
-  },
+  collaborator: collaboratorPolicy,
   owner: {
-    models: [...tiers], defaultTier: 'research', questions: null,
-    tokens: null, deep: null, cycleMicro: null, web: true,
+    ...collaboratorPolicy, questions: 2 * collaboratorPolicy.questions, tokens: 2 * collaboratorPolicy.tokens,
+    deep: 2 * collaboratorPolicy.deep, cycleMicro: 2 * collaboratorPolicy.cycleMicro,
   },
 };
 
 export function effectivePolicy(category: Profile['category'], override: Partial<Policy> = {}): Policy {
   const policy = { ...defaults[category], ...override };
+  // The member profile may still carry legacy unlimited overrides.
+  if (category === 'owner') {
+    for (const key of ['questions', 'tokens', 'deep', 'cycleMicro'] as const) {
+      policy[key] = Math.min(policy[key] ?? Infinity, defaults.owner[key]!);
+    }
+  }
   if (policy.models.length && !policy.models.includes(policy.defaultTier)) policy.defaultTier = policy.models[0];
   return policy;
 }

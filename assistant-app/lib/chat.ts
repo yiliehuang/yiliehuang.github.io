@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { allowanceCategory, canExportWord } from './auth';
 import { audit, readMember, runDb, type Db } from './db';
 import { clipUtf8, documentContext } from './document-context';
 import type { Attachment, DocumentText } from './documents';
@@ -6,7 +7,7 @@ import { Fault, idInput } from './http';
 import { budgetView, checkHold, currentGrant, haltGrant, measureInput, modelFor, reserve, settle, type Usage } from './budget';
 import { aboutOwner, library } from './library';
 import { chatInstructions, complete, countImageInput, definitelyUnbilled, mergeUsage, ProviderRejection, type ImagePart, type Turn, webSearch, zeroUsage } from './model';
-import { attachmentCountLimit, attachmentTooLarge, maxAttachmentLimit, effectivePolicy, type ChatDocument, type Conversation, type Message, type Profile, type Source, tiers } from './shared';
+import { attachmentCountLimit, attachmentTooLarge, maxAttachmentLimit, effectivePolicy, replyMinutes, type ChatDocument, type Conversation, type Message, type Profile, type Source, tiers } from './shared';
 
 export const chatInput = z.object({
   id: idInput, thread: idInput.optional(), tier: z.enum(tiers),
@@ -46,13 +47,19 @@ export async function threadFor(profile: Profile, id: string, admin = false) {
   if (admin && profile.category !== 'owner') throw new Fault(403, 'Owner access is required.');
   return admin ? runDb(read) : readMember(profile.id, read);
 }
-export async function revisionFor(profile: Profile, thread: string, message: string) {
-  const [revision] = await readMember(profile.id, db => db.query<{ content: string; revision_name: string }>(`
-    select content,revision_name from academic.messages where id=$1 and conversation_id=$2 and owner_id=$3
-      and role='assistant' and completion='complete' and revision_name is not null and content<>''
+export async function wordAnswerFor(profile: Profile, thread: string, message: string) {
+  if (!canExportWord(profile)) throw new Fault(403, 'Word export is unavailable for this account.');
+  const [revision] = await readMember(profile.id, db => db.query<Pick<Message, 'content' | 'revision_name' | 'sources'>>(`
+    select content,revision_name,sources from academic.messages where id=$1 and conversation_id=$2 and owner_id=$3
+      and role='assistant' and completion='complete' and btrim(content)<>''
       and created_at>=now()-interval '1 year'`, [message, thread, profile.id]));
-  if (!revision) throw new Fault(404, 'Revised document not found.');
-  return revision;
+  if (!revision) throw new Fault(404, 'Answer not found.');
+  const references = revision.sources.map((source, i) => '[' + (i + 1) + '] ' +
+    [source.title, source.locator, source.url].filter(Boolean).join(' · '));
+  return {
+    content: revision.content + (references.length ? '\n\n## Sources\n\n' + references.join('\n') : ''),
+    filename: revision.revision_name || 'Ask-Me-' + message.slice(0, 8) + '.docx',
+  };
 }
 export async function documentFor(profile: Profile, id: string) {
   const [document] = await readMember(profile.id, db => db.query<Pick<Attachment, 'content' | 'image_data'>>(`select d.content,d.image_data
@@ -75,8 +82,10 @@ const revisionInstructions = '\nReturn only the revised document in Markdown, re
   'Keep the document language unless the request says otherwise. Preserve its meaning, section headings and facts except for the requested changes.';
 function craftInput(prompt: string, earlier: Message[], evidence: { source: Source; text: string }[],
   inputCeiling: number, publicSearch: boolean, documents: DocumentText[], revise: boolean,
-  images: { name: string }[], imageRoom: number) {
-  const base = chatInstructions + (documents.length ? attachmentInstructions : '') + (revise ? revisionInstructions : '') +
+  images: { name: string }[], imageRoom: number, wordExport: boolean) {
+  const base = chatInstructions +
+    (wordExport ? '\nFor Word requests, write the document itself in Markdown. The app provides a Word download below the answer. Never invent download links or output Word XML.' : '') +
+    (documents.length ? attachmentInstructions : '') + (revise ? revisionInstructions : '') +
     (images.length ? imageInstructions + '\nAttached images in order: ' + JSON.stringify(images.map(image => image.name)) : '');
   const fresh: Turn = { role: 'user', content: prompt };
   const searchRoom = publicSearch ? 2350 : 0;
@@ -108,10 +117,11 @@ export async function answer(request: Request, profile: Profile, data: z.infer<t
   const search = data.publicSearch?.trim();
   if (search && (aboutOwner(data.prompt) || aboutOwner(search))) throw new Fault(400, 'For questions about Yilie Huang, use the approved academic sources by turning off public web search.');
   if (search && (/@|https?:\/\/|\n/i.test(search) || search.length < 3)) throw new Fault(400, 'Use a short public topic without emails, links or personal information.');
-  const permitted = effectivePolicy(profile.category, profile.policy);
+  if (data.revise && !canExportWord(profile)) throw new Fault(403, 'Word export is unavailable for this account.');
+  const permitted = effectivePolicy(allowanceCategory(profile), profile.policy);
   if (!permitted.models.includes(data.tier) || (search && !permitted.web)) throw new Fault(403, 'This option is not enabled for your account.');
   const earlier = data.thread ? (await threadFor(profile, data.thread)).messages : [];
-  const maxFiles = attachmentCountLimit(profile.category);
+  const maxFiles = attachmentCountLimit(allowanceCategory(profile));
   const prepared = await runDb(async db => {
     const model = await modelFor(db, data.tier);
     const reuse = data.documentIds ?? [];
@@ -135,7 +145,7 @@ export async function answer(request: Request, profile: Profile, data: z.infer<t
     // count below checks the actual combined request before reserving credit.
     const imageRoom = images.length * (detail === 'low' ? 500 : 3100);
     const context = craftInput(data.prompt, earlier, revise ? [] : await library(db, data.prompt, attachments.length > 0),
-      model.input_ceiling, Boolean(search), documents, revise, images, imageRoom);
+      model.input_ceiling, Boolean(search), documents, revise, images, imageRoom, canExportWord(profile));
     const parts: ImagePart[] = images.map(image => ({
       type: 'input_image', detail,
       image_url: 'data:image/jpeg;base64,' + Buffer.from(image.image_data!).toString('base64'),
@@ -166,7 +176,7 @@ export async function answer(request: Request, profile: Profile, data: z.infer<t
       thread = created.id;
     }
     const booking = await reserve(db, { id: data.id, profile, purpose: 'chat', tier: data.tier,
-      conversation: thread, model, inputUpper, useSearch: Boolean(search), attachments: metadata.length });
+      conversation: thread, model, inputUpper, useSearch: Boolean(search), attachmentBytes: metadata.map(file => file.bytes), revise: data.revise });
     const [message] = await db.query<Message>(`insert into academic.messages (conversation_id,owner_id,role,content,tier,document_ids,document_excerpts)
       values ($1,$2,'user',$3,$4,$5,$6) returning id,role,content,tier,sources,completion,created_at,document_excerpts`,
       [thread, profile.id, data.prompt, data.tier, metadata.map(file => file.id), context.excerpts]);
@@ -178,7 +188,9 @@ export async function answer(request: Request, profile: Profile, data: z.infer<t
     return { thread, booking, message: { ...message, documents: metadata }, revisionName, ...context };
   });
   const abort = new AbortController();
-  const signal = AbortSignal.any([request.signal, abort.signal, AbortSignal.timeout(360_000)]);
+  const minutes = replyMinutes[data.tier];
+  const deadline = AbortSignal.timeout(minutes * 60_000);
+  const signal = AbortSignal.any([request.signal, abort.signal, deadline]);
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -190,6 +202,11 @@ export async function answer(request: Request, profile: Profile, data: z.infer<t
         }
       };
       write({ type: 'start', thread: start.thread, message: start.message });
+      const started = Date.now();
+      const heartbeat = setInterval(() => {
+        const seconds = Math.floor((Date.now() - started) / 1000);
+        write({ type: 'stage', text: 'Still working… ' + Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's elapsed' });
+      }, 20_000);
       void (async () => {
         let result = '';
         let usage: Usage | null = zeroUsage();
@@ -234,10 +251,13 @@ export async function answer(request: Request, profile: Profile, data: z.infer<t
             await db.query('update academic.conversations set updated_at=now() where id=$1', [start.thread]);
             return message;
           });
-          write({ type: 'done', message: final, problem: failure ? 'The reply could not finish. Your question was saved.' : undefined });
+          write({ type: 'done', message: final, problem: failure && deadline.aborted && signal.reason === deadline.reason
+            ? 'The reply reached the ' + minutes + '-minute time limit. Your question was saved.'
+            : failure ? 'The reply could not finish. Your question was saved.' : undefined });
         } catch {
           write({ type: 'error', text: 'Could not save the reply. Reload the conversation before retrying.' });
         } finally {
+          clearInterval(heartbeat);
           if (open) {
             try { controller.close(); } catch { /* Client disconnected. */ }
           }

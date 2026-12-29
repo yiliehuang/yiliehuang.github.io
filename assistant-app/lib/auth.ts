@@ -21,6 +21,14 @@ export function designatedOwner(profile: Profile) {
   return Boolean(env.ownerAuth && profile.auth_id === env.ownerAuth && profile.email === env.ownerEmail);
 }
 
+// Use the owner's allowance without ever granting an admin session to a member.
+export function allowanceCategory(profile: Profile) {
+  return profile.category === 'collaborator' && designatedOwner(profile) ? 'owner' : profile.category;
+}
+export function canExportWord(profile: Profile) {
+  return profile.category === 'collaborator' || designatedOwner(profile);
+}
+
 function authClient(admin = false) {
   if (!liveIsConfigured()) throw new Fault(503, 'Access is not open yet.');
   return createClient(env.supabaseUrl, admin ? env.supabaseSecret : env.supabasePublic,

@@ -4,13 +4,13 @@ import { Archive, ArrowUp, Check, ChevronDown, Clipboard, Download, FileText, Gl
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, apiPath, messageOf, number, type Destination, type Visitor, useData } from './client';
 import { Document, ErrorLine, Pending, SourceList } from './common';
-import { attachmentExtensions, attachmentLimits, attachmentTooLarge, isImageAttachment, money, tierNames,
+import { attachmentExtensions, attachmentSize, attachmentTooLarge, isImageAttachment, money, tierNames,
   type ChatDocument, type Conversation, type Message, type Tier } from '../lib/shared';
 
 type Limits = {
   daily: { questions: number; tokens: number; reservedTokens: number; deep: number; micro: number };
   allowance: { questions: number | null; tokens: number | null; deep: number | null; cycleMicro: number | null };
-  spent: number; modelService: boolean; modelServiceReason: string | null; attachmentLimit: number;
+  spent: number; modelService: boolean; modelServiceReason: string | null; canExportWord: boolean; attachmentLimit: number;
 };
 type Thread = { conversation: Conversation; messages: Message[] };
 type Event = { type: 'start'; thread: string; message: Message } | { type: 'done'; message: Message; problem?: string } |
@@ -75,10 +75,11 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
   const saved = selection ?? lastQuestion?.documents ?? [];
   const attachmentCount = saved.length + uploads.length;
   const images = saved.filter(document => document.kind === 'image').length + uploads.filter(file => isImageAttachment(file.name)).length;
-  const canRevise = attachmentCount === 1 && images === 0;
+  const canExportWord = limits.value?.canExportWord ?? user.canExportWord;
+  const canRevise = canExportWord && attachmentCount === 1 && images === 0;
   const revisionMode = revise && canRevise;
-  const limit = attachmentLimits[tier];
   const maxFiles = limits.value?.attachmentLimit ?? user.attachmentLimit;
+  const limit = attachmentSize(tier, maxFiles);
   const attachmentError = attachmentTooLarge([...saved.map(document => document.bytes), ...uploads.map(file => file.size)], tier, maxFiles);
   const canSend = !paused && user.models.includes(tier);
   const canAttach = canSend && !running && attachmentCount < maxFiles;
@@ -198,6 +199,7 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
       <div className="sidebar-bottom"><span className="label-small">Today’s usage{demo && ' · simulated'}</span>
         {limits.value && <><strong>{number(limits.value.daily.questions)}{limits.value.allowance.questions !== null ? ' / ' + number(limits.value.allowance.questions) : ''} questions</strong>
           <small>{number(limits.value.daily.tokens)}{limits.value.allowance.tokens !== null ? ' / ' + number(limits.value.allowance.tokens) : ''} tokens</small>
+          {user.models.includes('deep') && <small>{number(limits.value.daily.deep)}{limits.value.allowance.deep !== null ? ' / ' + number(limits.value.allowance.deep) : ''} Deep Research</small>}
           {limits.value.daily.reservedTokens > 0 && <small>{number(limits.value.daily.reservedTokens)} tokens reserved separately</small>}
           <small>{money(limits.value.daily.micro)} estimated today</small>
           <small>{money(limits.value.spent)}{limits.value.allowance.cycleMicro !== null && ' / ' + money(limits.value.allowance.cycleMicro)} this grant period</small></>}
@@ -244,8 +246,8 @@ export function ChatView({ user, id, navigate, demo }: { user: Visitor; id: stri
             </>
               : <><Document text={item.content || (item.completion === 'failed' ? 'The reply could not be completed.' : 'Generation stopped.')} /><SourceList sources={item.sources} />
                 {item.completion !== 'complete' && item.content && <p className="muted">Partial reply</p>}
-                {item.revision_name && id && <a className="document-download" href={apiPath + 'threads/' + id + '/' + item.id} download={item.revision_name}>
-                  <Download size={16} /> Download revised Word document
+                {canExportWord && item.completion === 'complete' && item.content.trim() && id && <a className="document-download" href={apiPath + 'threads/' + id + '/' + item.id} download>
+                  <Download size={16} /> {item.revision_name ? 'Download revised Word document' : 'Download Word'}
                 </a>}
                 {item.content && <button className="icon-button copy-button" title="Copy answer" onClick={async () => {
                   try { await navigator.clipboard.writeText(item.content); setCopied(item.id); } catch { setError('Copy is unavailable in this browser.'); }

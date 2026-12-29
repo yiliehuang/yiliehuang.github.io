@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Tier } from '../lib/shared';
 
 export type Session = { demo: boolean; disposable?: boolean; emailAvailable?: boolean; status: 'guest' | 'closed' | 'active'; user?: Visitor };
-export type Visitor = { name: string; email: string; owner: boolean; canOpenAdmin: boolean; models: Tier[]; defaultTier: Tier; web: boolean; attachmentLimit: number };
+export type Visitor = { name: string; email: string; owner: boolean; canOpenAdmin: boolean; models: Tier[]; defaultTier: Tier; web: boolean; canExportWord: boolean; attachmentLimit: number };
 export const apiPath = '/api/assistant/';
 export async function api<T>(route: string, value?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(apiPath + route, {

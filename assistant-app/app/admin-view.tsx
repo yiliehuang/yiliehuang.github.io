@@ -20,7 +20,7 @@ type Budget = {
 };
 type RequestRow = { id: string; email: string; name: string; institution: string; verified_at: string; state: string };
 type AdminUser = {
-  id: string; email: string; name: string; category: Category; state: 'invited' | 'active' | 'paused'; policy: Partial<Policy>;
+  id: string; email: string; name: string; personal: boolean; category: Category; state: 'invited' | 'active' | 'paused'; policy: Partial<Policy>;
   password_set: boolean; today: Totals; cycle: Totals | null; lifetime: Totals;
 };
 type RecordRow = { id: string; title: string; updated_at: string; name: string; email: string; category: Category; owner_id: string };
@@ -82,22 +82,22 @@ function Overview({ navigate, demo }: { navigate: Destination; demo: boolean }) 
   </>;
 }
 
-function LimitField({ label, current, chosen, update, dollars = false }: {
+function LimitField({ label, current, chosen, update, capped, dollars = false }: {
   label: string; current: number | null; chosen: number | null | undefined;
-  update: (value: number | null | undefined) => void; dollars?: boolean;
+  update: (value: number | null | undefined) => void; capped: boolean; dollars?: boolean;
 }) {
   return <div className="policy-limit"><label>{label}
     <select aria-label={label + ' setting'} value={chosen === undefined ? 'inherit' : chosen === null ? 'unlimited' : 'custom'}
       onChange={e => update(e.target.value === 'inherit' ? undefined : e.target.value === 'unlimited' ? null : current ?? 0)}>
       <option value="inherit">Role default ({current === null ? 'Unlimited' : dollars ? money(current) : number(current)})</option>
-      <option value="custom">Custom</option><option value="unlimited">Unlimited</option>
+      <option value="custom">Custom</option>{!capped && <option value="unlimited">Unlimited</option>}
     </select></label>
     {typeof chosen === 'number' && <label><span className="sr-only">Custom {label}</span>
-      <input type="number" required min="0" step={dollars ? '0.0000001' : '1'} defaultValue={dollars ? hongKongDollars(chosen) : chosen}
+      <input type="number" required min="0" max={capped && current !== null ? (dollars ? hongKongDollars(current) : current) : undefined} step={dollars ? '0.0000001' : '1'} defaultValue={dollars ? hongKongDollars(chosen) : chosen}
         onChange={e => update(dollars ? microUsdFromHkd(Number(e.target.value)) : Number(e.target.value))} /></label>}
   </div>;
 }
-function PermissionFields({ category, policy, update }: { category: Category; policy: Partial<Policy>; update: (policy: Partial<Policy>) => void }) {
+function PermissionFields({ category, policy, update }: { category: Category | 'owner'; policy: Partial<Policy>; update: (policy: Partial<Policy>) => void }) {
   const inherited = effectivePolicy(category);
   const choice = effectivePolicy(category, policy);
   function set<K extends keyof Policy>(key: K, value: Policy[K] | undefined) {
@@ -114,10 +114,10 @@ function PermissionFields({ category, policy, update }: { category: Category; po
     {choice.models.length > 0 && <label>Default model<select value={choice.defaultTier} onChange={e => set('defaultTier', e.target.value as Tier)}>
       {choice.models.map(tier => <option key={tier} value={tier}>{tierNames[tier]}</option>)}</select></label>}
     <div className="field-grid">
-      <LimitField label="Daily questions" chosen={policy.questions} current={inherited.questions} update={v => set('questions', v)} />
-      <LimitField label="Daily tokens" chosen={policy.tokens} current={inherited.tokens} update={v => set('tokens', v)} />
-      <LimitField label="Daily Deep Research" chosen={policy.deep} current={inherited.deep} update={v => set('deep', v)} />
-      <LimitField label="Grant-period limit (HK$)" chosen={policy.cycleMicro} current={inherited.cycleMicro} update={v => set('cycleMicro', v)} dollars />
+      <LimitField capped={category === 'owner'} label="Daily questions" chosen={policy.questions} current={inherited.questions} update={v => set('questions', v)} />
+      <LimitField capped={category === 'owner'} label="Daily tokens" chosen={policy.tokens} current={inherited.tokens} update={v => set('tokens', v)} />
+      <LimitField capped={category === 'owner'} label="Daily Deep Research" chosen={policy.deep} current={inherited.deep} update={v => set('deep', v)} />
+      <LimitField capped={category === 'owner'} label="Grant-period limit (HK$)" chosen={policy.cycleMicro} current={inherited.cycleMicro} update={v => set('cycleMicro', v)} dollars />
     </div>
     <label className="check"><input type="checkbox" checked={choice.web} onChange={e => set('web', e.target.checked)} /> Allow public web search</label>
   </div>;
@@ -180,7 +180,7 @@ function UserEditor({ item, done }: { item: AdminUser; done: (saved: boolean) =>
         {item.state === 'invited' ? <option value="invited">Awaiting setup</option> : <><option value="active">Active</option><option value="paused">Paused</option></>}
       </select></label>
     </div>
-    <PermissionFields category={category} policy={policy} update={setPolicy} />
+    <PermissionFields category={item.personal && category === 'collaborator' ? 'owner' : category} policy={policy} update={setPolicy} />
     <ErrorLine text={submit.error} /><button className="primary" disabled={submit.busy}>Save permissions</button>
   </form>;
 }
@@ -205,12 +205,13 @@ function UserList() {
       {matches && (matches.length ? <div className="user-directory"><table aria-label="User permissions">
         <thead><tr><th>Account</th><th>Category</th><th>Highest model</th><th>Daily limits</th><th>Password status</th><th><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>{matches.map(item => {
-          const policy = effectivePolicy(item.category, item.policy);
+          const personal = item.personal && item.category === 'collaborator';
+          const policy = effectivePolicy(personal ? 'owner' : item.category, item.policy);
           const highest = tiers.filter(tier => policy.models.includes(tier)).at(-1);
           return <tr key={item.id}>
             <th scope="row"><strong>{item.name}</strong><small>{item.email}</small>
               {item.state !== 'active' && <span className="pill">{item.state === 'invited' ? 'Awaiting setup' : 'Paused'}</span>}</th>
-            <td data-label="Category">{categoryNames[item.category]}</td>
+            <td data-label="Category">{personal ? 'Personal · 2×' : categoryNames[item.category]}</td>
             <td data-label="Highest model">{highest ? tierNames[highest] : 'None'}</td>
             <td data-label="Daily limits"><span>{policy.questions === null ? 'Unlimited' : number(policy.questions)} questions</span>
               <small>{policy.tokens === null ? 'Unlimited' : number(policy.tokens)} tokens</small></td>

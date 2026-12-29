@@ -141,7 +141,10 @@ begin
   end if;
 
   select coalesce(sum(case when state in ('settled','uncertain') then charged_micro
-      when created_at <= clock_timestamp()-interval '12 minutes' then max_micro else 0 end),0)
+      when created_at <= clock_timestamp() - case tier
+        when 'deep' then interval '66 minutes'
+        when 'research' then interval '36 minutes'
+        else interval '12 minutes' end then max_micro else 0 end),0)
     into local_cost from academic.runs where grant_id=active.id;
   -- Continue counting live reservations in the application. Attribute other
   -- projects (and any unattributed costs) in full before netting our own usage.

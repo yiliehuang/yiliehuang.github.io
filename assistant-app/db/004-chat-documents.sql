@@ -22,7 +22,7 @@ alter table academic.chat_documents add constraint chat_documents_content_check 
 );
 alter table academic.chat_documents drop constraint if exists chat_documents_upload_bytes_check;
 alter table academic.chat_documents add constraint chat_documents_upload_bytes_check
-  check (upload_bytes is null or upload_bytes between 1 and 20971520);
+  check (upload_bytes is null or upload_bytes between 1 and 41943040);
 create index if not exists chat_documents_message on academic.chat_documents(message_id);
 
 alter table academic.chat_documents enable row level security;

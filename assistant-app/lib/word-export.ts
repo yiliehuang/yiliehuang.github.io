@@ -29,7 +29,7 @@ export async function wordDownload(content: string, filename: string) {
   const name = filename.replace(/[\uD800-\uDFFF]/gu, '').replace(/[\r\n"\\/]/g, '_');
   const encoded = encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16));
   return new Response(buffer, { headers: {
-    'Content-Type': mediaType, 'Content-Disposition': 'attachment; filename="revised-document.docx"; filename*=UTF-8\'\'' + encoded,
+    'Content-Type': mediaType, 'Content-Disposition': 'attachment; filename="Ask-Me.docx"; filename*=UTF-8\'\'' + encoded,
     'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
   } });
 }

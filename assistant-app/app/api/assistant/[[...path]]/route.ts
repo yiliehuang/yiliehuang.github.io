@@ -3,7 +3,7 @@ import { z } from 'zod';
 import * as admin from '../../../../lib/admin';
 import * as auth from '../../../../lib/auth';
 import { budgetView, needsCostCheck, totals } from '../../../../lib/budget';
-import { answer, changeThread, chatInput, conversationInput, documentFor, listThreads, revisionFor, threadFor } from '../../../../lib/chat';
+import { answer, changeThread, chatInput, conversationInput, documentFor, listThreads, wordAnswerFor, threadFor } from '../../../../lib/chat';
 import { equal } from '../../../../lib/crypto';
 import { runDb } from '../../../../lib/db';
 import { emailAvailable, env, liveIsConfigured } from '../../../../lib/env';
@@ -31,21 +31,21 @@ async function show(request: Request, path: string[]) {
     const preview = { demo: env.demo, disposable: env.demo && !env.demoPersistent, emailAvailable: emailAvailable() };
     const profile = await auth.session(request, section === 'owner' ? 'admin' : 'member');
     if (!profile) return json({ ...preview, status: 'guest' });
-    const policy = effectivePolicy(profile.category, profile.policy);
+    const policy = effectivePolicy(auth.allowanceCategory(profile), profile.policy);
     return json({ ...preview, status: 'active', user: {
       name: profile.name, email: profile.email, owner: profile.category === 'owner',
       canOpenAdmin: auth.designatedOwner(profile),
       models: policy.models, defaultTier: policy.defaultTier, web: policy.web,
-      attachmentLimit: attachmentCountLimit(profile.category),
+      attachmentLimit: attachmentCountLimit(auth.allowanceCategory(profile)), canExportWord: auth.canExportWord(profile),
     } });
   }
   if (section === 'threads') {
     const profile = await auth.activeProfile(request);
     if (!operation) return json(await listThreads(profile));
     if (id) {
-      const revision = await revisionFor(profile, idInput.parse(operation), idInput.parse(id));
+      const answerFile = await wordAnswerFor(profile, idInput.parse(operation), idInput.parse(id));
       const { wordDownload } = await import('../../../../lib/word-export');
-      return wordDownload(revision.content, revision.revision_name);
+      return wordDownload(answerFile.content, answerFile.filename);
     }
     return json(await threadFor(profile, idInput.parse(operation)));
   }
@@ -68,7 +68,7 @@ async function show(request: Request, path: string[]) {
           catch { console.warn('Ask Me background cost check could not run.'); }
         });
       }
-      const allowance = effectivePolicy(actor.category, actor.policy);
+      const allowance = effectivePolicy(auth.allowanceCategory(actor), actor.policy);
       const daily = await totals(db, actor.id, dayKey());
       const cycle = grant ? await totals(db, actor.id, undefined, grant.id) : null;
       return {
@@ -78,7 +78,7 @@ async function show(request: Request, path: string[]) {
         spent: cycle?.micro ?? 0,
         modelService: budget.enabled,
         modelServiceReason: budget.disabledReason,
-        attachmentLimit: attachmentCountLimit(actor.category),
+        attachmentLimit: attachmentCountLimit(auth.allowanceCategory(actor)), canExportWord: auth.canExportWord(actor),
       };
     }));
   }
@@ -159,11 +159,11 @@ async function perform(request: Request, path: string[]) {
     let response: Response;
     if (request.headers.get('content-type')?.toLowerCase().startsWith('multipart/form-data;')) {
       const tier = z.enum(tiers).parse(request.headers.get('x-ask-me-tier'));
-      if (!effectivePolicy(actor.category, actor.policy).models.includes(tier)) throw new Fault(403, 'This model is not enabled for your account.');
-      await auth.throttle('document-uploads:' + actor.id, 24, 60);
+      if (!effectivePolicy(auth.allowanceCategory(actor), actor.policy).models.includes(tier)) throw new Fault(403, 'This model is not enabled for your account.');
+      await auth.throttle('document-uploads:' + actor.id, auth.allowanceCategory(actor) === 'owner' ? 48 : 24, 60);
       await auth.throttle('document-uploads-total', 160, 60);
       const { readAttachments } = await import('../../../../lib/documents');
-      const { options, documents } = await readAttachments(request, chatInput, tier, attachmentCountLimit(actor.category));
+      const { options, documents } = await readAttachments(request, chatInput, tier, attachmentCountLimit(auth.allowanceCategory(actor)));
       response = await answer(request, actor, options, documents);
     } else response = await answer(request, actor, await body(request, chatInput));
     notifyAfter();

@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { audit, insertDomains, runDb } from './db';
+import { designatedOwner } from './auth';
 import { budgetView, currentGrant, meterFor, notifyThresholds, totals } from './budget';
 import { env } from './env';
 import { Fault } from './http';
 import { knownSource, sourceCatalog } from './library';
-import { categories, dayKey, hongKongDollars, microUsdFromHkd, tiers, type Model, type Profile } from './shared';
+import { categories, dayKey, defaults, hongKongDollars, microUsdFromHkd, tiers, type Model, type Profile } from './shared';
 
 const count = z.number().int().min(0).nullable();
 export const policyInput = z.object({
@@ -65,10 +66,21 @@ export async function requests() {
 }
 export async function allUsers(summaryOnly = false, id?: string) {
   return runDb(async db => {
-    const users = await db.query<Profile & { created_at: string; password_set: boolean }>(`select p.id,p.email,p.name,p.category,p.state,p.policy,p.created_at,
+    const rows = await db.query<Profile & { created_at: string; password_set: boolean }>(`select p.id,p.auth_id,p.email,p.name,p.category,p.state,p.policy,p.created_at,
       case when $2::boolean then exists (select from academic.demo_credentials d where d.profile_id=p.id)
         else p.auth_id is not null and p.state<>'invited' end as password_set
       from academic.profiles p where p.category <> 'owner' and ($1::uuid is null or p.id=$1) order by p.name,p.id`, [id ?? null, env.demo]);
+    const users = rows.map(row => {
+      const { auth_id, ...user } = row;
+      const personal = designatedOwner(row);
+      if (personal && user.category === 'collaborator') {
+        for (const key of ['questions', 'tokens', 'deep', 'cycleMicro'] as const) {
+          const limit = user.policy[key];
+          if (limit === null || (limit !== undefined && limit > defaults.owner[key]!)) delete user.policy[key];
+        }
+      }
+      return { ...user, personal };
+    });
     if (id && !users.length) throw new Fault(404, 'Account not found.');
     if (summaryOnly) return users;
     const grant = await currentGrant(db);
@@ -83,6 +95,14 @@ export async function updateUser(admin: Profile, id: string, value: z.infer<type
   await runDb(async db => {
     const [before] = await db.query<Profile>("select * from academic.profiles where id=$1 and category<>'owner' for update", [id]);
     if (!before) throw new Fault(404, 'Account not found.');
+    if (designatedOwner(before) && value.category === 'collaborator') {
+      for (const key of ['questions', 'tokens', 'deep', 'cycleMicro'] as const) {
+        const limit = value.policy[key];
+        if (limit === null || (limit !== undefined && limit > defaults.owner[key]!)) {
+          throw new Fault(400, 'Personal limits cannot exceed twice the collaborator defaults.');
+        }
+      }
+    }
     if ((before.state === 'invited') !== (value.state === 'invited')) throw new Fault(400, 'The visitor must complete the setup link to activate this account.');
     await db.query('update academic.profiles set category=$2,policy=$3,state=$4 where id=$1',
       [id, value.category, JSON.stringify(value.policy), value.state]);

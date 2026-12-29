@@ -1,7 +1,8 @@
 import { type Db, runDb } from './db';
+import { allowanceCategory, canExportWord } from './auth';
 import { canCallModel, env } from './env';
 import { Fault, publicUrl } from './http';
-import { attachmentCountLimit, dayKey, money, type Model, type Profile, effectivePolicy, type Tier, type Totals } from './shared';
+import { attachmentCountLimit, attachmentTooLarge, dayKey, money, type Model, type Profile, effectivePolicy, replyMinutes, type Tier, type Totals } from './shared';
 import { queueMail } from './mail';
 
 export type Grant = {
@@ -51,11 +52,16 @@ export async function currentGrant(db: Db, lock = false) {
     where starts_at <= now() and ends_at > now()
     order by starts_at desc limit 1 ${lock ? 'for update' : ''}`))[0];
 }
+// Include a settlement margin. Keep the same cutoffs in 003-cost-reconciliation.sql.
+const holdCutoff = `now() - case tier
+  when 'deep' then interval '${replyMinutes.deep + 6} minutes'
+  when 'research' then interval '${replyMinutes.research + 6} minutes'
+  else interval '12 minutes' end`;
 export async function meterFor(db: Db, grant: Grant): Promise<Meter> {
   const [meter] = await db.query<{ billed: string; held: string }>(`select
     coalesce(sum(case when state in ('settled','uncertain') then charged_micro
-      when created_at <= now()-interval '12 minutes' then max_micro else 0 end),0) billed,
-    coalesce(sum(case when state='held' and created_at > now()-interval '12 minutes' then max_micro else 0 end),0) held
+      when created_at <= ${holdCutoff} then max_micro else 0 end),0) billed,
+    coalesce(sum(case when state='held' and created_at > ${holdCutoff} then max_micro else 0 end),0) held
     from academic.runs where grant_id=$1`, [grant.id]);
   return { billedMicro: Number(meter.billed) + Number(grant.other_micro), heldMicro: Number(meter.held) };
 }
@@ -98,14 +104,14 @@ export function measureInput(instructions: string, input: { content: string }[])
 type Reserve = {
   id: string; profile?: Profile; purpose: 'chat' | 'report'; tier: Tier; conversation?: string;
   model: Model; inputUpper: number; useSearch: boolean; outputLimit?: number;
-  attachments?: number;
+  attachmentBytes?: number[]; revise?: boolean;
 };
 
 export async function reserve(db: Db, request: Reserve): Promise<Reservation> {
   if (!canCallModel()) throw new Fault(503, 'Model service is paused until the grant-only setup is confirmed.');
   if (await ownerPaused(db)) throw new Fault(503, 'Ask Me is paused. Your chat history is available.');
   const grant = await currentGrant(db, true);
-  if (!grant || new Date(grant.ends_at).getTime() - Date.now() < 8 * 60_000) throw new Fault(503, 'Model service is paused while the next API grant is verified.');
+  if (!grant || new Date(grant.ends_at).getTime() - Date.now() < (replyMinutes[request.tier] + 2) * 60_000) throw new Fault(503, 'Model service is paused while the next API grant is verified.');
   if (!fundingConfirmed(grant)) throw new Fault(503, 'Model service is paused while the grant balance is verified.');
   const meter = await meterFor(db, grant);
   const available = spendLimit(grant) - meter.billedMicro - meter.heldMicro;
@@ -117,10 +123,11 @@ export async function reserve(db: Db, request: Reserve): Promise<Reservation> {
     const actor = request.profile;
     const [fresh] = await db.query<Profile>('select * from academic.profiles where id=$1 for update', [actor.id]);
     if (!fresh || fresh.state !== 'active') throw new Fault(403, 'This account is not active.');
-    const policy = effectivePolicy(fresh.category, fresh.policy);
+    const policy = effectivePolicy(allowanceCategory(fresh), fresh.policy);
     if (!policy.models.includes(request.tier) || (request.useSearch && !policy.web)) throw new Fault(403, 'This option is not enabled for your account.');
-    const maxFiles = attachmentCountLimit(fresh.category);
-    if ((request.attachments ?? 0) > maxFiles) throw new Fault(413, 'Your account allows up to ' + maxFiles + ' files per question.');
+    if (request.revise && !canExportWord(fresh)) throw new Fault(403, 'Word export is unavailable for this account.');
+    const problem = attachmentTooLarge(request.attachmentBytes ?? [], request.tier, attachmentCountLimit(allowanceCategory(fresh)));
+    if (problem) throw new Fault(413, problem);
     const daily = await totals(db, actor.id, currentDay);
     if (policy.questions !== null && daily.questions >= policy.questions) throw new Fault(429, 'Your daily question limit has been reached.');
     if (request.tier === 'deep' && policy.deep !== null && daily.deep >= policy.deep) throw new Fault(429, 'Your daily Deep Research limit has been reached.');
@@ -129,7 +136,7 @@ export async function reserve(db: Db, request: Reserve): Promise<Reservation> {
       const cycle = await totals(db, actor.id, undefined, grant.id);
       allowedMicro = Math.min(available, policy.cycleMicro - cycle.micro);
     }
-    const [running] = await db.query("select id from academic.runs where profile_id=$1 and state='held' and created_at>now()-interval '12 minutes' limit 1", [actor.id]);
+    const [running] = await db.query(`select id from academic.runs where profile_id=$1 and state='held' and created_at>${holdCutoff} limit 1`, [actor.id]);
     if (running) throw new Fault(409, 'You already have a reply in progress.');
   }
 
@@ -172,10 +179,10 @@ export async function checkHold(booking: Reservation) {
     if (await ownerPaused(db)) throw new Fault(503, 'Ask Me is paused.');
     const grant = await currentGrant(db, true);
     const [held] = grant ? await db.query(`select id from academic.runs
-      where id=$1 and grant_id=$2 and state='held' and created_at>now()-interval '12 minutes'`,
+      where id=$1 and grant_id=$2 and state='held' and created_at>${holdCutoff}`,
       [booking.id, grant.id]) : [];
     if (!canCallModel() || !grant || !held || !fundingConfirmed(grant) ||
-      new Date(grant.ends_at).getTime() - Date.now() < 7 * 60_000) throw new Fault(503, 'Model service is paused.');
+      new Date(grant.ends_at).getTime() - Date.now() < (replyMinutes[booking.model.tier] + 1) * 60_000) throw new Fault(503, 'Model service is paused.');
     const meter = await meterFor(db, grant);
     if (meter.billedMicro + meter.heldMicro > spendLimit(grant)) throw new Fault(503, 'Model service is paused at the shared credit limit.');
   });

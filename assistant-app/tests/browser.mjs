@@ -155,7 +155,14 @@ test('local browser: registration, password-only access, editable user limits, H
     await signInAsOwner(other);
     await other.getByText(project.turns[1][0], { exact: true }).waitFor();
     await other.getByRole('link', { name: 'Administrator sign in', exact: true }).waitFor();
-    await other.getByText(/Up to 10 files per question/).waitFor();
+    await other.getByText(/24 MB per file · 24 MB total · Up to 20 files per question/).waitFor();
+    await other.getByText('0 / 4 Deep Research', { exact: true }).waitFor();
+    const personal = await (await other.request.get(base + '/api/assistant/limits')).json();
+    assert.deepEqual(personal.allowance, { questions: 60, tokens: 600000, deep: 4, cycleMicro: 60000000 });
+    const historical = other.getByRole('link', { name: 'Download Word', exact: true }).first();
+    const wordUrl = new URL(await historical.getAttribute('href'), base).href;
+    assert.equal((await other.request.get(wordUrl)).status(), 200);
+    assert.equal((await publicPage.request.get(wordUrl)).status(), 403);
     assert.equal((await other.request.get(base + '/api/assistant/threads/' + thread)).status(), 404);
     assert.equal((await other.request.get(base + '/api/assistant/threads/' + lecture.thread)).status(), 404);
     assert.equal(await other.getByLabel('Model', { exact: true }).locator('option').count(), 4);
@@ -177,6 +184,27 @@ test('local browser: registration, password-only access, editable user limits, H
     await other.getByRole('heading', { name: 'Local preview response' }).waitFor();
     assert.equal(new URL(other.url()).searchParams.get('thread'), project.thread);
 
+    const users = await (await owner.request.get(base + '/api/assistant/owner/users?summary=1')).json();
+    const student = users.find(row => row.email === email);
+    const changeRole = async category => {
+      const result = await owner.request.post(base + '/api/assistant/owner/users/' + student.id, {
+        headers: { Origin: base }, data: { category, state: 'active', policy: student.policy },
+      });
+      assert.equal(result.status(), 200);
+      await publicPage.reload();
+    };
+    assert.equal(await publicPage.locator('.document-download').count(), 0);
+    assert.equal((await publicPage.request.post(base + '/api/assistant/chat', {
+      headers: { Origin: base }, data: { id: crypto.randomUUID(), tier: 'quick', prompt: 'Revise', revise: true },
+    })).status(), 403);
+    await changeRole('collaborator');
+    await publicPage.getByText(/Up to 10 files per question/).waitFor();
+    const normal = publicPage.getByRole('link', { name: 'Download Word', exact: true }).first();
+    const normalUrl = new URL(await normal.getAttribute('href'), base).href;
+    const docx = await publicPage.request.get(normalUrl);
+    assert.equal(docx.status(), 200);
+    assert.match(docx.headers()['content-disposition'], /Ask-Me-.*\.docx/);
+    assert.equal((await other.request.get(normalUrl)).status(), 404);
     const chooser = publicPage.waitForEvent('filechooser');
     await publicPage.getByRole('button', { name: 'Attach files' }).click();
     await (await chooser).setFiles({ name: 'meeting-notes.txt', mimeType: 'text/plain',
@@ -209,6 +237,12 @@ test('local browser: registration, password-only access, editable user limits, H
     await publicPage.getByRole('button', { name: 'Send question' }).waitFor();
     const followup = await (await publicPage.request.get(base + '/api/assistant/threads/' + thread)).json();
     assert.equal(followup.messages.at(-2).documents[0].name, 'meeting-notes.txt');
+    await changeRole('phd');
+    await publicPage.getByText(/Up to 5 files per question/).waitFor();
+    assert.equal((await publicPage.request.get(revision)).status(), 403);
+    assert.equal((await publicPage.request.get(normalUrl)).status(), 403);
+    assert.equal(await publicPage.getByRole('button', { name: 'Revise as Word' }).count(), 0);
+    assert.equal(await publicPage.locator('.document-download').count(), 0);
 
     await publicPage.getByRole('button', { name: 'New conversation' }).click();
     await publicPage.getByLabel('Model', { exact: true }).selectOption('quick');
@@ -249,6 +283,21 @@ test('local browser: registration, password-only access, editable user limits, H
     await publicPage.getByRole('link', { name: 'chart.png' }).last().scrollIntoViewIfNeeded();
     await screenshot(publicPage, 'image-attachment');
 
+    await publicPage.getByRole('button', { name: 'New conversation' }).click();
+    await publicPage.getByRole('heading', { name: 'What’s on your mind?' }).waitFor();
+    const pdf = readFileSync(new URL('../../files/CV_Yilie_Huang.pdf', import.meta.url)).toString('base64');
+    await publicPage.getByLabel('Model', { exact: true }).selectOption('research');
+    await publicPage.locator('form.composer').evaluate((composer, data) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], 'paper.pdf', { type: 'application/pdf' }));
+      composer.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    }, pdf);
+    await publicPage.getByRole('button', { name: 'Remove paper.pdf' }).waitFor();
+    await publicPage.getByRole('button', { name: 'Send question' }).click();
+    const pdfLink = publicPage.getByRole('link', { name: 'paper.pdf' });
+    const pdfText = await publicPage.request.get(new URL(await pdfLink.getAttribute('href'), base).href);
+    assert.match(await pdfText.text(), /Page 1/);
+    await publicPage.getByRole('button', { name: 'Send question' }).waitFor();
     await publicPage.getByRole('button', { name: 'New conversation' }).click();
     await publicPage.getByRole('heading', { name: 'What’s on your mind?' }).waitFor();
     const dropFiles = count => publicPage.locator('form.composer').evaluate((composer, count) => {

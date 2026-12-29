@@ -5,7 +5,7 @@ import { SaxesParser } from 'saxes';
 import { fromBuffer } from 'yauzl';
 import { Fault, parseJson, requestBytes } from './http';
 import sharp from 'sharp';
-import { attachmentExtensions, attachmentLimits, attachmentTooLarge, imageExtensions, mebibyte, type Tier } from './shared';
+import { attachmentExtensions, attachmentSize, defaultAttachmentLimit, attachmentTooLarge, imageExtensions, mebibyte, type Tier } from './shared';
 import type { z } from 'zod';
 
 export type DocumentText = { name: string; content: string };
@@ -107,7 +107,7 @@ async function imageData(bytes: Buffer, extension: string, tier: Tier) {
   return smaller;
 }
 
-export async function extractDocument(file: File, signal: AbortSignal, tier: Tier = 'research'): Promise<Attachment> {
+export async function extractDocument(file: File, signal: AbortSignal, tier: Tier = 'research', maxFiles = defaultAttachmentLimit): Promise<Attachment> {
   const originalName = (file.name.split(/[\\/]/).at(-1) ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim();
   const originalExtension = extname(originalName);
   const extension = originalExtension.toLowerCase();
@@ -115,7 +115,7 @@ export async function extractDocument(file: File, signal: AbortSignal, tier: Tie
     throw new Fault(415, 'Choose a PDF, Word (.docx), text, Markdown, PNG or JPG file.');
   }
   const name = originalName.slice(0, -originalExtension.length).slice(0, 155) + originalExtension;
-  const limitError = attachmentTooLarge([file.size], tier);
+  const limitError = attachmentTooLarge([file.size], tier, maxFiles);
   if (limitError) throw new Fault(413, limitError);
   const bytes = Buffer.from(await file.arrayBuffer());
   const id = randomUUID();
@@ -141,7 +141,7 @@ export async function extractDocument(file: File, signal: AbortSignal, tier: Tie
 
 export async function readAttachments<T extends { tier: Tier; documentIds?: string[] }>(
   request: Request, schema: z.ZodType<T>, tier: Tier, maxFiles: number) {
-  const bytes = await requestBytes(request, attachmentLimits[tier].total * mebibyte + 64 * 1024);
+  const bytes = await requestBytes(request, attachmentSize(tier, maxFiles).total * mebibyte + 64 * 1024);
   let form: FormData;
   try {
     form = await new Response(bytes, { headers: { 'Content-Type': request.headers.get('content-type')! } }).formData();
@@ -162,6 +162,6 @@ export async function readAttachments<T extends { tier: Tier; documentIds?: stri
   const limitError = attachmentTooLarge(files.map(file => file.size), tier, maxFiles);
   if (limitError) throw new Fault(413, limitError);
   const documents: Attachment[] = [];
-  for (const file of files) documents.push(await extractDocument(file, request.signal, options.tier));
+  for (const file of files) documents.push(await extractDocument(file, request.signal, options.tier, maxFiles));
   return { options, documents };
 }

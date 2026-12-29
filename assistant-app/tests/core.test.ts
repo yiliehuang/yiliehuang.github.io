@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setModelServicePaused } from '../lib/admin';
-import { activeProfile, decideApplication, login, logout, setPassword, startApplication, verifyApplication } from '../lib/auth';
+import { allowanceCategory, activeProfile, decideApplication, login, logout, setPassword, startApplication, verifyApplication } from '../lib/auth';
 import { budgetView, checkHold, currentGrant, haltGrant, modelFor, notifyThresholds, reserve, settle, tokensCost, totals } from '../lib/budget';
 import { answer, threadFor } from '../lib/chat';
 import { readMember, removePreviewExamples, runDb } from '../lib/db';
@@ -11,7 +11,7 @@ import { library } from '../lib/library';
 import { mergeUsage, responseUsage, searchResponseUsage, zeroUsage } from '../lib/model';
 import preview from '../data/preview.json';
 import { dailyReport, listReports } from '../lib/reports';
-import { dayKey, effectivePolicy, hongKongDollars, microUsdFromHkd, money, type Profile } from '../lib/shared';
+import { replyMinutes, dayKey, effectivePolicy, hongKongDollars, microUsdFromHkd, money, type Profile } from '../lib/shared';
 
 const profile = async (email: string) => runDb(async db => (await db.query<Profile>('select * from academic.profiles where email=$1', [email]))[0]);
 const demoRequest = (...responses: Response[]) => new Request('http://127.0.0.1:4310', {
@@ -183,6 +183,35 @@ test('concurrent reservations cannot pass the common cap, including accounts wit
   await runDb(db => db.query('update academic.grants set other_micro=0 where id=$1', [grant.id]));
 });
 
+test('owner overrides are capped and a matching email alone does not raise limits', async () => {
+  const me = await profile(env.ownerEmail);
+  assert.equal(allowanceCategory(me), 'owner');
+  assert.equal(allowanceCategory({ ...me, auth_id: randomUUID() }), 'collaborator');
+  const limits = effectivePolicy(allowanceCategory(me), { questions: null, tokens: null, deep: null, cycleMicro: null });
+  assert.deepEqual([limits.questions, limits.tokens, limits.deep, limits.cycleMicro], [60, 600000, 4, 60000000]);
+  assert.equal(effectivePolicy('owner', { questions: 8 }).questions, 8);
+});
+
+test('long replies retain their credit reservation and block concurrent submissions', async () => {
+  assert.deepEqual(replyMinutes, { quick: 6, standard: 6, research: 30, deep: 60 });
+  const me = await profile(env.ownerEmail);
+  for (const tier of ['research', 'deep'] as const) {
+    const book = () => runDb(async db => reserve(db, {
+      id: randomUUID(), profile: me, purpose: 'chat', tier, model: await modelFor(db, tier), inputUpper: 800, useSearch: false,
+    }));
+    const held = await book();
+    try {
+      await runDb(db => db.query("update academic.runs set created_at=now()-$2::int * interval '1 minute' where id=$1",
+        [held.id, replyMinutes[tier] - 1]));
+      await checkHold(held);
+      assert.ok((await runDb(budgetView)).heldMicro >= held.maxMicro);
+      await assert.rejects(book(), /reply in progress/);
+    } finally {
+      await runDb(db => settle(db, held, zeroUsage()));
+    }
+  }
+});
+
 test('20%, 10%, 5% notices are once per grant, and the 5% reserve stops model calls', async () => {
   const grant = (await runDb(db => currentGrant(db)))!;
   const other = 190_000_000;
@@ -273,6 +302,19 @@ test('chat streams a saved answer, rejects an unauthorized tier and keeps histor
   assert.equal((await threadFor(p, thread)).messages.length, 2);
   await assert.rejects(threadFor(other, thread), /not found/);
   await assert.rejects(answer(req, p, { ...body, thread }), /already accepted/);
+});
+
+test('research deadlines stop the stream, save the question and identify the actual time limit', async t => {
+  const me = await profile(env.ownerEmail);
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(new DOMException('Elapsed', 'TimeoutError')));
+  for (const tier of ['research', 'deep'] as const) {
+    const response = await answer(demoRequest(), me, { id: randomUUID(), tier, prompt: 'Test the deadline.' });
+    const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(timeout.mock.calls.at(-1)?.arguments[0], replyMinutes[tier] * 60_000);
+    assert.equal(events.at(-1).message.completion, 'stopped');
+    assert.match(events.at(-1).problem, new RegExp(replyMinutes[tier] + '-minute time limit'));
+    assert.equal((await threadFor(me, events[0].thread)).messages.length, 2);
+  }
 });
 
 test('reports skip empty days and keep a traceable digest for days with activity', async () => {

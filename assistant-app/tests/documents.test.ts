@@ -77,13 +77,16 @@ test('attachment caps depend on the active model tier', () => {
   assert.equal(attachmentTooLarge([12 * mebibyte], 'research'), '');
   assert.match(attachmentTooLarge([12 * mebibyte + 1], 'research'), /12 MB per file/);
   assert.equal(attachmentTooLarge([20 * mebibyte], 'deep'), '');
+  assert.equal(attachmentTooLarge([40 * mebibyte], 'deep', attachmentCountLimit('owner')), '');
+  assert.match(attachmentTooLarge([40 * mebibyte, 1], 'deep', attachmentCountLimit('owner')), /40 MB per question/);
+  assert.equal(attachmentTooLarge([24 * mebibyte], 'research', attachmentCountLimit('owner')), '');
   assert.match(attachmentTooLarge([20 * mebibyte + 1], 'deep'), /20 MB per file/);
   assert.equal(attachmentTooLarge([12 * mebibyte, 8 * mebibyte], 'deep'), '');
   assert.match(attachmentTooLarge([12 * mebibyte, 8 * mebibyte, 1], 'deep'), /20 MB per question/);
 });
 
 test('question attachment counts follow the account category', () => {
-  for (const [category, count] of [['collaborator', 10], ['phd', 5], ['course', 3], ['prospective', 3]] as const) {
+  for (const [category, count] of [['owner', 20], ['collaborator', 10], ['phd', 5], ['course', 3], ['prospective', 3]] as const) {
     assert.equal(attachmentCountLimit(category), count);
     assert.equal(attachmentTooLarge(Array(count).fill(100), 'quick', count), '');
     assert.match(attachmentTooLarge(Array(count + 1).fill(100), 'deep', count), new RegExp('up to ' + count + ' files'));
