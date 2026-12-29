@@ -114,7 +114,7 @@ function PermissionFields({ category, policy, update }: { category: Category | '
     {choice.models.length > 0 && <label>Default model<select value={choice.defaultTier} onChange={e => set('defaultTier', e.target.value as Tier)}>
       {choice.models.map(tier => <option key={tier} value={tier}>{tierNames[tier]}</option>)}</select></label>}
     <div className="field-grid">
-      <LimitField capped={category === 'owner'} label="Daily questions" chosen={policy.questions} current={inherited.questions} update={v => set('questions', v)} />
+      <LimitField capped={false} label="Daily questions" chosen={policy.questions} current={inherited.questions} update={v => set('questions', v)} />
       <LimitField capped={category === 'owner'} label="Daily tokens" chosen={policy.tokens} current={inherited.tokens} update={v => set('tokens', v)} />
       <LimitField capped={category === 'owner'} label="Daily Deep Research" chosen={policy.deep} current={inherited.deep} update={v => set('deep', v)} />
       <LimitField capped={category === 'owner'} label="Grant-period limit (HK$)" chosen={policy.cycleMicro} current={inherited.cycleMicro} update={v => set('cycleMicro', v)} dollars />

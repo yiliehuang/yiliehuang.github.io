@@ -46,9 +46,9 @@ test('role templates and individual overrides preserve the requested daily and c
   assert.equal(doctoral.cycleMicro, 20_000_000);
   assert.equal(doctoral.models.at(-1), 'research');
   const collaborator = effectivePolicy('collaborator');
-  assert.equal(collaborator.questions, 30);
-  assert.equal(collaborator.tokens, 300_000);
-  assert.equal(collaborator.deep, 2);
+  assert.equal(collaborator.questions, null);
+  assert.equal(collaborator.tokens, 750_000);
+  assert.equal(collaborator.deep, 10);
   assert.equal(collaborator.cycleMicro, 30_000_000);
   assert.equal(effectivePolicy('collaborator', { tokens: null }).tokens, null);
   assert.equal(tokensCost(240_000, 60_000, { input_rate: 8_000_000, output_rate: 40_000_000 }), 4_320_000);
@@ -188,8 +188,34 @@ test('owner overrides are capped and a matching email alone does not raise limit
   assert.equal(allowanceCategory(me), 'owner');
   assert.equal(allowanceCategory({ ...me, auth_id: randomUUID() }), 'collaborator');
   const limits = effectivePolicy(allowanceCategory(me), { questions: null, tokens: null, deep: null, cycleMicro: null });
-  assert.deepEqual([limits.questions, limits.tokens, limits.deep, limits.cycleMicro], [60, 600000, 4, 60000000]);
+  assert.deepEqual([limits.questions, limits.tokens, limits.deep, limits.cycleMicro], [null, 1500000, 20, 60000000]);
   assert.equal(effectivePolicy('owner', { questions: 8 }).questions, 8);
+});
+
+test('the Deep Research cap leaves Research available until the shared daily tokens run out', async () => {
+  const me = await profile(env.ownerEmail);
+  const reset = new Error('Roll back synthetic usage');
+  await assert.rejects(runDb(async db => {
+    const [collaborator] = await db.query<Profile>(`insert into academic.profiles (email,name,category,state)
+      values ('quota@demo.example','Quota','collaborator','active') returning *`);
+    const grant = (await currentGrant(db))!;
+    for (const [actor, deep, tokens] of [[collaborator, 10, 750_000], [me, 20, 1_500_000]] as const) {
+      const book = async (tier: 'deep' | 'research') => reserve(db, {
+        id: randomUUID(), profile: actor, purpose: 'chat', tier, model: await modelFor(db, tier),
+        inputUpper: 800, useSearch: false,
+      });
+      await db.query(`insert into academic.runs (id,grant_id,profile_id,purpose,tier,day_key,state,max_tokens,max_micro)
+        select gen_random_uuid(),$1,$2,'chat',case when n < $3 then 'deep' else 'research' end,$4,'settled',0,0
+        from generate_series(1,65) n`, [grant.id, actor.id, deep, dayKey()]);
+      await settle(db, await book('deep'), zeroUsage());
+      await assert.rejects(book('deep'), /daily Deep Research limit/);
+      await settle(db, await book('research'), zeroUsage());
+      await db.query(`update academic.runs set input_tokens=$1 where id=(
+        select id from academic.runs where profile_id=$2 and day_key=$3 limit 1)`, [tokens, actor.id, dayKey()]);
+      await assert.rejects(book('research'), /remaining tokens/);
+    }
+    throw reset;
+  }), error => error === reset);
 });
 
 test('long replies retain their credit reservation and block concurrent submissions', async () => {

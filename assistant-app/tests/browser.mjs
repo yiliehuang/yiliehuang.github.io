@@ -156,9 +156,9 @@ test('local browser: registration, password-only access, editable user limits, H
     await other.getByText(project.turns[1][0], { exact: true }).waitFor();
     await other.getByRole('link', { name: 'Administrator sign in', exact: true }).waitFor();
     await other.getByText(/24 MB per file · 24 MB total · Up to 20 files per question/).waitFor();
-    await other.getByText('0 / 4 Deep Research', { exact: true }).waitFor();
+    await other.getByText('0 / 20 Deep Research', { exact: true }).waitFor();
     const personal = await (await other.request.get(base + '/api/assistant/limits')).json();
-    assert.deepEqual(personal.allowance, { questions: 60, tokens: 600000, deep: 4, cycleMicro: 60000000 });
+    assert.deepEqual(personal.allowance, { questions: null, tokens: 1500000, deep: 20, cycleMicro: 60000000 });
     const historical = other.getByRole('link', { name: 'Download Word', exact: true }).first();
     const wordUrl = new URL(await historical.getAttribute('href'), base).href;
     assert.equal((await other.request.get(wordUrl)).status(), 200);
@@ -188,7 +188,7 @@ test('local browser: registration, password-only access, editable user limits, H
     const student = users.find(row => row.email === email);
     const changeRole = async category => {
       const result = await owner.request.post(base + '/api/assistant/owner/users/' + student.id, {
-        headers: { Origin: base }, data: { category, state: 'active', policy: student.policy },
+        headers: { Origin: base }, data: { category, state: 'active', policy: category === 'collaborator' ? {} : student.policy },
       });
       assert.equal(result.status(), 200);
       await publicPage.reload();
@@ -199,6 +199,9 @@ test('local browser: registration, password-only access, editable user limits, H
     })).status(), 403);
     await changeRole('collaborator');
     await publicPage.getByText(/Up to 10 files per question/).waitFor();
+    const collaborator = await (await publicPage.request.get(base + '/api/assistant/limits')).json();
+    assert.deepEqual(collaborator.allowance, { questions: null, tokens: 750000, deep: 10, cycleMicro: 30000000 });
+    await publicPage.getByText('0 / 10 Deep Research', { exact: true }).waitFor();
     const normal = publicPage.getByRole('link', { name: 'Download Word', exact: true }).first();
     const normalUrl = new URL(await normal.getAttribute('href'), base).href;
     const docx = await publicPage.request.get(normalUrl);

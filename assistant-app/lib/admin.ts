@@ -5,7 +5,7 @@ import { budgetView, currentGrant, meterFor, notifyThresholds, totals } from './
 import { env } from './env';
 import { Fault } from './http';
 import { knownSource, sourceCatalog } from './library';
-import { categories, dayKey, defaults, hongKongDollars, microUsdFromHkd, tiers, type Model, type Profile } from './shared';
+import { categories, dayKey, defaults, hongKongDollars, microUsdFromHkd, ownerCappedKeys, tiers, type Model, type Profile } from './shared';
 
 const count = z.number().int().min(0).nullable();
 export const policyInput = z.object({
@@ -74,7 +74,7 @@ export async function allUsers(summaryOnly = false, id?: string) {
       const { auth_id, ...user } = row;
       const personal = designatedOwner(row);
       if (personal && user.category === 'collaborator') {
-        for (const key of ['questions', 'tokens', 'deep', 'cycleMicro'] as const) {
+        for (const key of ownerCappedKeys) {
           const limit = user.policy[key];
           if (limit === null || (limit !== undefined && limit > defaults.owner[key]!)) delete user.policy[key];
         }
@@ -96,7 +96,7 @@ export async function updateUser(admin: Profile, id: string, value: z.infer<type
     const [before] = await db.query<Profile>("select * from academic.profiles where id=$1 and category<>'owner' for update", [id]);
     if (!before) throw new Fault(404, 'Account not found.');
     if (designatedOwner(before) && value.category === 'collaborator') {
-      for (const key of ['questions', 'tokens', 'deep', 'cycleMicro'] as const) {
+      for (const key of ownerCappedKeys) {
         const limit = value.policy[key];
         if (limit === null || (limit !== undefined && limit > defaults.owner[key]!)) {
           throw new Fault(400, 'Personal limits cannot exceed twice the collaborator defaults.');

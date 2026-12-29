@@ -87,8 +87,8 @@ const quickPolicy: Policy = {
 };
 
 const collaboratorPolicy = {
-  models: [...tiers], defaultTier: 'research', questions: 30,
-  tokens: 300_000, deep: 2, cycleMicro: 30_000_000, web: true,
+  models: [...tiers], defaultTier: 'research', questions: null,
+  tokens: 750_000, deep: 10, cycleMicro: 30_000_000, web: true,
 } satisfies Policy;
 export const defaults: Record<Category | 'owner', Policy> = {
   course: quickPolicy,
@@ -99,16 +99,18 @@ export const defaults: Record<Category | 'owner', Policy> = {
   },
   collaborator: collaboratorPolicy,
   owner: {
-    ...collaboratorPolicy, questions: 2 * collaboratorPolicy.questions, tokens: 2 * collaboratorPolicy.tokens,
+    ...collaboratorPolicy, tokens: 2 * collaboratorPolicy.tokens,
     deep: 2 * collaboratorPolicy.deep, cycleMicro: 2 * collaboratorPolicy.cycleMicro,
   },
 };
+
+export const ownerCappedKeys = ['tokens', 'deep', 'cycleMicro'] as const;
 
 export function effectivePolicy(category: Profile['category'], override: Partial<Policy> = {}): Policy {
   const policy = { ...defaults[category], ...override };
   // The member profile may still carry legacy unlimited overrides.
   if (category === 'owner') {
-    for (const key of ['questions', 'tokens', 'deep', 'cycleMicro'] as const) {
+    for (const key of ownerCappedKeys) {
       policy[key] = Math.min(policy[key] ?? Infinity, defaults.owner[key]!);
     }
   }
